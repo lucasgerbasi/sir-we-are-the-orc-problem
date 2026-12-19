@@ -1,0 +1,95 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://MapLayout.gd" id="layout"]
+[ext_resource type="Script" path="res://TerrainRegion.gd" id="region"]
+[ext_resource type="Script" path="res://FlowDebug.gd" id="debug"]
+[ext_resource type="Script" path="res://DefenseMarker.gd" id="defense"]
+
+[node name="MapCreator" type="Node2D"]
+script = ExtResource("layout")
+map_size = Vector2i(2304, 1296)
+gate_half_width = 120.0
+block_radius = 80.0
+
+[node name="Roads" type="Node2D" parent="."]
+
+[node name="MainRoad" type="Polygon2D" parent="Roads"]
+script = ExtResource("region")
+control_points = PackedVector2Array(153.4, 931.52, 322.31, 904.7, 492.3, 779.21, 632.98, 615.25, 768.68, 545.69, 866.49, 556.86, 996.1, 674.51, 1141.66, 847.26, 1307.22, 965.86, 1521.02, 934.85, 1687.39, 765.06, 1824.11, 650.03, 1906.63, 676.39, 2006.92, 763.38, 2162.51, 793.66, 2221.69, 787.18, 2269.69, 751.98, 2293.66, 697.49, 2287.18, 638.31, 2251.98, 590.31, 2197.49, 566.34, 2093.08, 556.62, 1973.37, 483.61, 1755.89, 489.97, 1582.61, 654.94, 1438.98, 795.15, 1332.78, 824.14, 1208.34, 772.74, 1073.9, 605.49, 933.51, 443.14, 741.32, 404.31, 547.02, 504.75, 387.7, 660.79, 257.69, 745.3, 134.6, 748.48, 90.1, 765.44, 60.04, 802.38, 52.48, 849.4, 69.44, 893.9, 106.38, 923.96)
+
+[node name="Detour1" type="Polygon2D" parent="Roads"]
+script = ExtResource("region")
+kind = 1
+control_points = PackedVector2Array(401.91, 759.68, 524.42, 884.2, 712.2, 1052.61, 944.24, 1139.72, 1184.6, 1089.19, 1358.95, 937.98, 1375.22, 912.75, 1376.69, 882.76, 1362.98, 856.05, 1337.75, 839.78, 1307.76, 838.31, 1281.05, 852.02, 1135.4, 990.81, 955.76, 1020.28, 777.8, 947.39, 605.58, 795.8, 478.09, 680.32, 453.15, 666.59, 424.68, 667.18, 400.32, 681.91, 386.59, 706.85, 387.18, 735.32)
+
+[node name="Walls" type="Node2D" parent="."]
+
+[node name="Outcrop1" type="Polygon2D" parent="Walls"]
+script = ExtResource("region")
+kind = 2
+control_points = PackedVector2Array(926.87, 719.31, 920.8, 745.3, 879.79, 766.13, 833.69, 780.92, 801.42, 770.12, 796.57, 747.97, 814.61, 720.84, 861.6, 706.95, 906, 702.27)
+
+[node name="Outcrop2" type="Polygon2D" parent="Walls"]
+script = ExtResource("region")
+kind = 2
+control_points = PackedVector2Array(1159.08, 439.21, 1136.54, 455.42, 1088.69, 443.88, 1040.71, 424.16, 1021.4, 393.81, 1032.33, 373.18, 1065.51, 364.19, 1113.61, 385.22, 1153.37, 411.7)
+
+[node name="Outcrop3" type="Polygon2D" parent="Walls"]
+script = ExtResource("region")
+kind = 2
+control_points = PackedVector2Array(1301.27, 763.23, 1282.99, 772.89, 1252.78, 759.71, 1224.02, 740.51, 1216.62, 716.36, 1227.88, 702.31, 1252, 699, 1280.6, 719.17, 1302.55, 742.5)
+
+[node name="Outcrop4" type="Polygon2D" parent="Walls"]
+script = ExtResource("region")
+kind = 2
+control_points = PackedVector2Array(1627.5, 963.01, 1620.68, 993.84, 1567.4, 1025.81, 1507.1, 1051.91, 1463.91, 1046.08, 1456.46, 1021.81, 1479.06, 987.27, 1540.58, 962.01, 1599.1, 947.77)
+
+[node name="Outcrop5" type="Polygon2D" parent="Walls"]
+script = ExtResource("region")
+kind = 2
+control_points = PackedVector2Array(1953.11, 438.87, 1929.39, 463.79, 1867.14, 461.21, 1802.62, 448.78, 1770.85, 416.72, 1779.06, 389.23, 1817.82, 370.52, 1882.84, 384.49, 1938.92, 407.02)
+
+[node name="DefensePosts" type="Node2D" parent="."]
+
+[node name="ArcherTower1" type="Marker2D" parent="DefensePosts"]
+position = Vector2(873, 1149)
+script = ExtResource("defense")
+radius = 230.0
+interval = 0.85
+
+[node name="ArcherTower2" type="Marker2D" parent="DefensePosts"]
+position = Vector2(1718, 758)
+script = ExtResource("defense")
+radius = 210.0
+interval = 0.8
+start_delay = 0.3
+
+[node name="Knight1" type="Marker2D" parent="DefensePosts"]
+position = Vector2(1266, 1026)
+script = ExtResource("defense")
+kind = 1
+radius = 40.0
+interval = 0.75
+health = 12.0
+
+[node name="Knight2" type="Marker2D" parent="DefensePosts"]
+position = Vector2(1518, 918)
+script = ExtResource("defense")
+kind = 1
+radius = 42.0
+interval = 0.8
+health = 9.0
+
+[node name="Spawn" type="Marker2D" parent="."]
+position = Vector2(144, 840)
+
+[node name="GateMarker" type="Marker2D" parent="."]
+position = Vector2(2134, 680)
+
+[node name="BlockArea" type="Marker2D" parent="."]
+position = Vector2(1170, 810)
+
+[node name="FlowDebug" type="Node2D" parent="."]
+visible = false
+z_index = 20
+script = ExtResource("debug")

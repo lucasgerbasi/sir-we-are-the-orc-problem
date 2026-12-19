@@ -1,0 +1,46 @@
+[gd_scene format=3 uid="uid://biitetfa6dq3h"]
+
+[ext_resource type="Script" uid="uid://c4wcp0sohy64y" path="res://Main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://bhp282lm71q08" path="res://NavigationField.gd" id="2_nav"]
+[ext_resource type="Script" uid="uid://bbgfjvdpbkb66" path="res://Blockage.gd" id="4_block"]
+[ext_resource type="Script" uid="uid://ruy4ukyrubwa" path="res://Swarm.gd" id="5_swarm"]
+[ext_resource type="Script" uid="uid://c0tbma11g202r" path="res://HUD.gd" id="6_hud"]
+[ext_resource type="Script" uid="uid://c3evp11ct5box" path="res://Gate.gd" id="7_gate"]
+[ext_resource type="Script" path="res://Defenses.gd" id="8_pulse"]
+[ext_resource type="Script" uid="uid://c03kj7amuroa2" path="res://Scrap.gd" id="9_scrap"]
+[ext_resource type="Script" uid="uid://is80gr1hf1sk" path="res://BloodStains.gd" id="10_blood"]
+
+[ext_resource type="Script" path="res://CameraRig.gd" id="camera_rig"]
+
+[node name="Main" type="Node2D" unique_id=220330697]
+script = ExtResource("1_main")
+
+[node name="NavigationField" type="Node" parent="." unique_id=1149402824]
+script = ExtResource("2_nav")
+
+[node name="BloodStains" type="MultiMeshInstance2D" parent="." unique_id=916273097]
+script = ExtResource("10_blood")
+
+[node name="Gate" type="Node2D" parent="." unique_id=2024510809]
+script = ExtResource("7_gate")
+
+[node name="Blockage" type="Node2D" parent="." unique_id=1242105277]
+visible = false
+script = ExtResource("4_block")
+
+[node name="Defenses" type="Node2D" parent="." unique_id=1736347725]
+script = ExtResource("8_pulse")
+
+[node name="Swarm" type="MultiMeshInstance2D" parent="." unique_id=728267645]
+script = ExtResource("5_swarm")
+
+[node name="Scrap" type="MultiMeshInstance2D" parent="." unique_id=1257137939]
+script = ExtResource("9_scrap")
+
+[node name="CameraRig" type="Camera2D" parent="."]
+script = ExtResource("camera_rig")
+
+[node name="Interface" type="CanvasLayer" parent="."]
+
+[node name="HUD" type="Node2D" parent="Interface" unique_id=470001191]
+script = ExtResource("6_hud")
