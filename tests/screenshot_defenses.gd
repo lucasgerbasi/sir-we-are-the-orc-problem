@@ -21,14 +21,11 @@ func _run() -> void:
 	main._refresh_hud()
 	main._start_raid()
 	var knight = main.defenses.knights[0]
-	var closest := INF
 	for frame in range(1600):
 		await physics_frame
-		var nearest: Vector2 = main.swarm.nearest_in_radius(knight.pos, 9999.0)
-		closest = minf(closest, nearest.distance_to(knight.pos))
-		if closest < 55.0 and main.defenses.arrows.size() > 0:
+		if float(knight.health) <= float(knight.health_max) - 2.0:
 			break
-	for frame in range(6):
+	for frame in range(4):
 		await process_frame
 	main.camera.following = false
 	main.camera.overview = false
@@ -38,5 +35,5 @@ func _run() -> void:
 		await process_frame
 	var image := root.get_texture().get_image()
 	image.save_png(OUT_DIR + "/orc_knight_tower.png")
-	print("saved orc_knight_tower.png knight_alive=", knight.alive, " knight_hp=", snappedf(float(knight.health), 0.1), " closest_goblin=", snappedf(closest, 0.1), " arrows=", main.defenses.arrows.size(), " tower_kills=", main.defenses.tower_kills, " knight_kills=", main.defenses.knight_kills)
+	print("saved orc_knight_tower.png knight_alive=", knight.alive, " knight_hp=", snappedf(float(knight.health), 0.1), " arrows=", main.defenses.arrows.size(), " tower_kills=", main.defenses.tower_kills, " knight_kills=", main.defenses.knight_kills)
 	quit(0)

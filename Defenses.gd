@@ -17,8 +17,10 @@ const ARROW_TRACK_RADIUS := 34.0
 const KNIGHT_BLOCK_RADIUS := 16.0
 const KNIGHT_CONTACT_RADIUS := 56.0
 const KNIGHT_ENGAGE_RADIUS := 120.0
-const CONTACT_INTERVAL := 0.5
-const CONTACT_MAX_HITS := 6
+const CONTACT_INTERVAL := 0.6
+const CONTACT_MAX_HITS := 2
+const KNIGHT_SWING_ARC := 1.1
+const KNIGHT_MAX_TARGETS := 3
 
 signal defender_fallen(points: PackedVector2Array)
 
@@ -32,6 +34,7 @@ var running := false
 var range_multiplier := 1.0
 var tower_kills := 0
 var knight_kills := 0
+var tower_shots := 0
 
 func configure(markers: Array) -> void:
 	towers.clear()
@@ -45,6 +48,7 @@ func configure(markers: Array) -> void:
 				"interval": maxf(0.2, marker.interval),
 				"delay": marker.start_delay,
 				"damage": maxi(1, marker.damage),
+				"aim": Vector2.RIGHT,
 				"health_max": marker.health,
 				"health": marker.health,
 				"alive": true,
@@ -61,6 +65,7 @@ func configure(markers: Array) -> void:
 				"delay": marker.start_delay,
 				"damage": maxi(1, marker.damage),
 				"time": 0.0,
+				"shots": 0,
 				"recoil": 0.0,
 				"aim": Vector2.RIGHT,
 			})
@@ -71,6 +76,7 @@ func start_raid(range_scale: float = 1.0) -> void:
 	running = true
 	tower_kills = 0
 	knight_kills = 0
+	tower_shots = 0
 	arrows.clear()
 	for tower in towers:
 		tower.time = 0.0
@@ -82,6 +88,7 @@ func start_raid(range_scale: float = 1.0) -> void:
 		knight.contact = 0.0
 		knight.swing = 0.0
 		knight.flash = 0.0
+		knight.aim = Vector2.RIGHT
 		navigation.add_blocker(to_global(knight.pos), KNIGHT_BLOCK_RADIUS, KNIGHT_ENGAGE_RADIUS)
 	queue_redraw()
 
@@ -121,6 +128,8 @@ func _update_towers(delta: float) -> void:
 			continue
 		tower.aim = (target - origin).normalized()
 		tower.recoil = 0.16
+		tower.shots = int(tower.shots) + 1
+		tower_shots += 1
 		arrows.append({
 			"pos": origin + Vector2(tower.aim) * 16.0,
 			"target": target,
@@ -158,11 +167,18 @@ func _update_knights(delta: float) -> void:
 		if not knight.alive:
 			continue
 		var center := to_global(knight.pos)
+		# Face the nearest goblin so the sword swings toward it.
+		var facing := swarm.nearest_in_radius(center, maxf(float(knight.reach), KNIGHT_CONTACT_RADIUS))
+		if facing != Vector2.INF:
+			var to_goblin: Vector2 = facing - center
+			if to_goblin.length_squared() > 0.01:
+				knight.aim = to_goblin.normalized()
 		knight.time = float(knight.time) + delta
 		var elapsed: float = float(knight.time) - float(knight.delay)
 		if elapsed >= float(knight.interval):
 			knight.time = float(knight.delay) + fmod(elapsed, float(knight.interval))
-			if swarm.damage_area(center, float(knight.reach), int(knight.damage)) > 0:
+			var aim: Vector2 = knight.aim
+			if swarm.damage_arc(center, aim, float(knight.reach), KNIGHT_SWING_ARC, int(knight.damage), KNIGHT_MAX_TARGETS) > 0:
 				knight.swing = 0.28
 				knight_kills += swarm.last_deaths
 		knight.contact = float(knight.contact) + delta
@@ -176,6 +192,7 @@ func _update_knights(delta: float) -> void:
 					knight.alive = false
 					navigation.remove_blocker(center)
 					defender_fallen.emit(PackedVector2Array([center]))
+					continue
 	queue_redraw()
 
 func _process(_delta: float) -> void:
@@ -235,6 +252,8 @@ func _draw_knight(knight: Dictionary) -> void:
 		return
 	var hurt: float = float(knight.flash) / 0.2
 	var swing: float = float(knight.swing) / 0.28
+	var aim: Vector2 = knight.aim
+	var aim_angle := aim.angle()
 	draw_circle(p + Vector2(3, 5), 18.0, Color(0.08, 0.1, 0.12, 0.35))
 	# Cloak and armour.
 	draw_circle(p, 16.0, Color("2f4a6e"))
@@ -244,17 +263,24 @@ func _draw_knight(knight: Dictionary) -> void:
 	draw_circle(p + Vector2(0, -2), 6.0, Color("84909d"))
 	draw_line(p + Vector2(0, -8), p + Vector2(0, -18), Color("d9c27a"), 2.5, true)
 	draw_colored_polygon(PackedVector2Array([p + Vector2(0, -18), p + Vector2(10, -13), p + Vector2(0, -9)]), Color("b8523c"))
-	# Shield.
-	draw_colored_polygon(PackedVector2Array([p + Vector2(-20, -9), p + Vector2(-9, -9), p + Vector2(-10, 7), p + Vector2(-14.5, 12), p + Vector2(-19, 7)]), Color("3d5f8a"))
-	draw_polyline(PackedVector2Array([p + Vector2(-20, -9), p + Vector2(-9, -9), p + Vector2(-10, 7), p + Vector2(-14.5, 12), p + Vector2(-19, 7), p + Vector2(-20, -9)]), Color("d9c27a"), 1.5, true)
-	# Sword arm swings when attacking.
-	var angle := -0.9 + swing * 1.9
-	var hand := p + Vector2(13, -2)
+	# Shield on the side of the enemy.
+	var shield_rotation := aim_angle - PI
+	var shield_points := PackedVector2Array()
+	for point in [Vector2(-20, -9), Vector2(-9, -9), Vector2(-10, 7), Vector2(-14.5, 12), Vector2(-19, 7)]:
+		shield_points.append(p + Vector2(point).rotated(shield_rotation))
+	draw_colored_polygon(shield_points, Color("3d5f8a"))
+	shield_points.append(shield_points[0])
+	draw_polyline(shield_points, Color("d9c27a"), 1.5, true)
+	# Sword arm raises toward the target and sweeps across it when attacking.
+	var angle := aim_angle - 0.9 + swing * 1.9
+	var hand := p + Vector2.RIGHT.rotated(angle) * 13.0
 	var tip := hand + Vector2.RIGHT.rotated(angle) * 26.0
 	draw_line(hand, tip, Color("e4e8ee"), 3.0, true)
-	draw_line(hand + Vector2.RIGHT.rotated(angle + 1.57) * -5.0, hand + Vector2.RIGHT.rotated(angle + 1.57) * 5.0, Color("d9c27a"), 3.0, true)
+	var guard := Vector2.RIGHT.rotated(angle + PI * 0.5) * 5.0
+	draw_line(hand - guard, hand + guard, Color("d9c27a"), 3.0, true)
 	if swing > 0.0:
-		draw_arc(p + Vector2(6, -1), 27.0, angle - 1.1, angle + 0.15, 10, Color(1.0, 0.92, 0.72, 0.75 * swing), 2.5, true)
+		var sweep := swing / 0.28
+		draw_arc(p, 27.0, aim_angle - 1.25, aim_angle + 0.5, 12, Color(1.0, 0.92, 0.72, 0.75 * sweep), 2.5, true)
 	# Health bar.
 	var ratio: float = clampf(float(knight.health) / maxf(1.0, float(knight.health_max)), 0.0, 1.0)
 	draw_rect(Rect2(p + Vector2(-20, -32), Vector2(40, 5)), Color(0.06, 0.08, 0.1, 0.85))

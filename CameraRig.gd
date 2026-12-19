@@ -14,11 +14,10 @@ var follow_target := Vector2.ZERO
 func setup(world_size: Vector2i, spawn: Vector2) -> void:
 	bounds = Vector2(world_size)
 	home = spawn
-	zoom = Vector2.ONE * _fit_zoom()
+	saved_zoom = _follow_zoom()
 	overview = true
 	_position_overview()
-	saved_position = home + Vector2(260, 0)
-	saved_zoom = 1.2
+	saved_position = home + Vector2(140, 0) / saved_zoom
 	_clamp_position()
 	make_current()
 
@@ -27,8 +26,8 @@ func start_follow() -> void:
 	following = true
 	follow_target = home
 	overview = false
-	zoom = Vector2.ONE * 1.2
-	position = home + Vector2(160, 0)
+	zoom = Vector2.ONE * _follow_zoom()
+	position = home + Vector2(140, 0) / zoom.x
 	_clamp_position()
 
 func show_overview() -> void:
@@ -46,13 +45,18 @@ func stop_follow() -> void:
 func set_follow_target(target: Vector2) -> void:
 	follow_target = target
 
+# Smallest zoom that still fills the whole screen with the map, so the empty
+# space around the map is never visible.
 func _fit_zoom() -> float:
 	var view := get_viewport_rect().size
-	return minf(maxf(320, view.x - 330) / bounds.x, maxf(200, view.y - 150) / bounds.y)
+	return maxf(view.x / bounds.x, view.y / bounds.y) * 1.002
+
+func _follow_zoom() -> float:
+	return maxf(1.2, _fit_zoom() * 1.6)
 
 func _position_overview() -> void:
 	zoom = Vector2.ONE * _fit_zoom()
-	position = bounds * 0.5 + Vector2(157.0 / zoom.x, 0)
+	position = bounds * 0.5
 
 func _clamp_position() -> void:
 	if overview:
@@ -94,7 +98,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 			var before: Vector2 = get_viewport().get_canvas_transform().affine_inverse() * event.position
 			var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15
-			zoom = Vector2.ONE * clampf(zoom.x * factor, _fit_zoom(), 2.5)
+			zoom = Vector2.ONE * clampf(zoom.x * factor, _fit_zoom(), 3.0)
 			force_update_scroll()
 			var after: Vector2 = get_viewport().get_canvas_transform().affine_inverse() * event.position
 			position += before - after

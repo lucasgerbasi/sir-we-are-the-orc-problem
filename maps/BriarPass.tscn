@@ -63,24 +63,24 @@ control_points = PackedVector2Array(1630.37, 1066.29, 1610.04, 1087.06, 1556.36,
 [node name="DefensePosts" type="Node2D" parent="."]
 
 [node name="ArcherTower1" type="Marker2D" parent="DefensePosts"]
-position = Vector2(920, 948)
+position = Vector2(1039, 745)
 script = ExtResource("defense")
 radius = 230.0
-interval = 0.85
+interval = 0.80
 
 [node name="ArcherTower2" type="Marker2D" parent="DefensePosts"]
 position = Vector2(1396, 461)
 script = ExtResource("defense")
-radius = 225.0
-interval = 0.85
+radius = 230.0
+interval = 0.80
 start_delay = 0.20
 
 [node name="ArcherTower3" type="Marker2D" parent="DefensePosts"]
 position = Vector2(1690, 614)
 script = ExtResource("defense")
-radius = 210.0
+radius = 220.0
 interval = 0.80
-start_delay = 0.35
+start_delay = 0.30
 
 [node name="Knight1" type="Marker2D" parent="DefensePosts"]
 position = Vector2(1002, 708)

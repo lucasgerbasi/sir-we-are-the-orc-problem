@@ -49,7 +49,7 @@ func _enter_tree() -> void:
 	move_child(map, 0)
 
 func _ready() -> void:
-	RenderingServer.set_default_clear_color(Color("#303c30"))
+	RenderingServer.set_default_clear_color(Color("#10140f"))
 	var entrance := Entrance.new()
 	entrance.position = navigation.spawn_position - Vector2(65, 0)
 	$Map.add_child(entrance)

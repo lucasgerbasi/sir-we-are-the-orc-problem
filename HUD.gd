@@ -1,7 +1,8 @@
 extends Control
 
-# Game HUD. Shows the campaign card, resource chips, a collapsible army drawer
-# and the main raid button. The mutation tree is a separate full screen panel.
+# Game HUD: one top bar (campaign, gate, resources, actions), a collapsible
+# army drawer on the right and a result banner. The mutation tree is a separate
+# full screen panel.
 
 const ThemeKit = preload("res://CampTheme.gd")
 const Progress = preload("res://Progression.gd")
@@ -9,6 +10,7 @@ const Progress = preload("res://Progression.gd")
 const ACTIVE := 1
 const VICTORY := 2
 const DEFEAT := 3
+const BAR_HEIGHT := 58.0
 
 signal tree_requested
 signal start_requested
@@ -30,15 +32,13 @@ var syncing := false
 var spawn_world := Vector2.ZERO
 var gate_world := Vector2.ZERO
 
-var card_title: Label
+var bar_title: Label
 var status_label: Label
 var gate_label: Label
-var perf_label: Label
 var scrap_chip: Label
 var reserve_chip: Label
 var army_button: Button
 var tree_button: Button
-var top_right: HBoxContainer
 var unleash: Button
 var result_panel: PanelContainer
 var result_title: Label
@@ -60,12 +60,9 @@ var next_button: Button
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_build_card()
-	_build_top_right()
-	_build_unleash()
+	_build_bar()
 	_build_result()
 	_build_drawer()
-	_build_hint()
 	_refresh()
 
 func _button(parent: Node, text: String, primary: bool = false) -> Button:
@@ -85,66 +82,59 @@ func _slider(parent: Node) -> HSlider:
 
 func _chip(parent: Node, text: String, color: Color) -> Label:
 	var chip := PanelContainer.new()
-	chip.add_theme_stylebox_override("panel", ThemeKit.box(ThemeKit.DARK, Color(color, 0.55), 8, 1))
+	chip.add_theme_stylebox_override("panel", ThemeKit.box(Color("182a21"), Color(color, 0.55), 8, 1))
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	parent.add_child(chip)
-	var label := ThemeKit.label(text, 15, ThemeKit.INK)
+	var label := ThemeKit.label(text, 14, ThemeKit.INK)
 	chip.add_child(label)
 	return label
 
-func _build_card() -> void:
-	var card := PanelContainer.new()
-	add_child(card)
-	card.position = Vector2(14, 14)
-	card.custom_minimum_size = Vector2(330, 0)
-	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	ThemeKit.panel(card)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 3)
-	card.add_child(column)
+func _build_bar() -> void:
+	var bar := Panel.new()
+	add_child(bar)
+	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	bar.offset_left = 0
+	bar.offset_right = 0
+	bar.offset_top = 0
+	bar.offset_bottom = BAR_HEIGHT
+	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.05, 0.08, 0.06, 0.97)
+	style.border_color = Color("2f3f30")
+	style.border_width_bottom = 2
+	bar.add_theme_stylebox_override("panel", style)
 	var row := HBoxContainer.new()
-	column.add_child(row)
-	card_title = ThemeKit.label("", 18, ThemeKit.GOLD)
-	card_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	card_title.clip_text = true
-	row.add_child(card_title)
+	bar.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 16
+	row.offset_right = -16
+	row.offset_top = 8
+	row.offset_bottom = -8
+	row.add_theme_constant_override("separation", 12)
+	bar_title = ThemeKit.label("", 19, ThemeKit.GOLD)
+	bar_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(bar_title)
+	gate_label = ThemeKit.label("", 14, ThemeKit.MUTED)
+	gate_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(gate_label)
 	status_label = ThemeKit.label("READY", 13, ThemeKit.GREEN)
+	status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(status_label)
-	gate_label = ThemeKit.label("", 14)
-	column.add_child(gate_label)
-	perf_label = ThemeKit.label("", 11, ThemeKit.MUTED)
-	column.add_child(perf_label)
-
-func _build_top_right() -> void:
-	top_right = HBoxContainer.new()
-	add_child(top_right)
-	top_right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	top_right.offset_left = -580
-	top_right.offset_right = -14
-	top_right.offset_top = 14
-	top_right.offset_bottom = 56
-	top_right.alignment = BoxContainer.ALIGNMENT_END
-	top_right.add_theme_constant_override("separation", 8)
-	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scrap_chip = _chip(top_right, "Scrap 0", ThemeKit.GOLD)
-	reserve_chip = _chip(top_right, "Reserve 0", Color("9fc0dd"))
-	army_button = _button(top_right, "Army", false)
-	army_button.custom_minimum_size = Vector2(104, 0)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spacer)
+	scrap_chip = _chip(row, "Scrap 0", ThemeKit.GOLD)
+	reserve_chip = _chip(row, "Reserve 0", Color("9fc0dd"))
+	army_button = _button(row, "Army  ▸", false)
+	army_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	army_button.pressed.connect(toggle_army)
-	tree_button = _button(top_right, "Mutations  [T]", false)
+	tree_button = _button(row, "Mutations  [T]", false)
+	tree_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tree_button.pressed.connect(func(): tree_requested.emit())
-
-func _build_unleash() -> void:
-	unleash = Button.new()
-	unleash.text = "UNLEASH RAID   [Space]"
-	unleash.focus_mode = Control.FOCUS_NONE
-	ThemeKit.button(unleash, true)
-	unleash.add_theme_font_size_override("font_size", 19)
-	add_child(unleash)
-	unleash.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	unleash.offset_left = -165
-	unleash.offset_right = 165
-	unleash.offset_top = -74
-	unleash.offset_bottom = -20
+	unleash = _button(row, "UNLEASH  [Space]", true)
+	unleash.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	unleash.add_theme_font_size_override("font_size", 16)
+	unleash.custom_minimum_size = Vector2(182, 0)
 	unleash.pressed.connect(func(): start_requested.emit())
 
 func _build_result() -> void:
@@ -153,8 +143,8 @@ func _build_result() -> void:
 	result_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	result_panel.offset_left = -220
 	result_panel.offset_right = 220
-	result_panel.offset_top = 80
-	result_panel.offset_bottom = 152
+	result_panel.offset_top = 74
+	result_panel.offset_bottom = 146
 	result_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ThemeKit.panel(result_panel)
 	var column := VBoxContainer.new()
@@ -172,9 +162,9 @@ func _build_drawer() -> void:
 	drawer = PanelContainer.new()
 	add_child(drawer)
 	drawer.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	drawer.offset_left = -318
+	drawer.offset_left = -320
 	drawer.offset_right = -14
-	drawer.offset_top = 72
+	drawer.offset_top = BAR_HEIGHT + 12
 	drawer.offset_bottom = -20
 	drawer.mouse_filter = Control.MOUSE_FILTER_STOP
 	ThemeKit.panel(drawer)
@@ -234,20 +224,10 @@ func _build_drawer() -> void:
 	next_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prev_button.pressed.connect(func(): travel_requested.emit(progress.level - 1))
 	next_button.pressed.connect(func(): travel_requested.emit(progress.level + 1))
-	var tip := ThemeKit.label("Your reserve is the goblin army for the next raid. Win to unlock the next map.", 12, ThemeKit.MUTED)
+	var tip := ThemeKit.label("Your reserve is the goblin army for the next raid. Win to unlock the next map.\nWASD / drag: pan   Wheel: zoom   Tab: overview   F: follow", 12, ThemeKit.MUTED)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_child(tip)
-
-func _build_hint() -> void:
-	var hint := ThemeKit.label("WASD / drag: pan   Wheel: zoom   Tab: overview   F: follow", 12, ThemeKit.MUTED)
-	hint.clip_text = true
-	add_child(hint)
-	hint.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	hint.offset_left = 16
-	hint.offset_right = 380
-	hint.offset_top = -30
-	hint.offset_bottom = -10
 
 func setup(new_progress: Progress) -> void:
 	progress = new_progress
@@ -281,15 +261,14 @@ func _refresh() -> void:
 		return
 	var can_manage: bool = phase != ACTIVE and not test_mode
 	if progress != null:
-		card_title.text = "%d  ·  %s" % [progress.level + 1, Progress.NAMES[progress.level].to_upper()]
+		bar_title.text = "%d  ·  %s" % [progress.level + 1, Progress.NAMES[progress.level].to_upper()]
 		scrap_chip.text = "Scrap  %d" % progress.bank
 		reserve_chip.text = "Reserve  %d" % progress.reserve
 		prev_button.disabled = progress.level == 0
 		next_button.disabled = progress.level >= progress.unlocked_level
 		level_label.text = "%d / %d   %s" % [progress.level + 1, Progress.MAPS.size(), Progress.NAMES[progress.level]]
 		_refresh_army()
-	gate_label.text = "Gate  %d / %d      Field  %d" % [gate_hp, gate_max_hp, active]
-	perf_label.text = "%.0f FPS   ·   sim %.1f ms" % [fps, sim_ms]
+	gate_label.text = "Gate  %d / %d   ·   Field  %d" % [gate_hp, gate_max_hp, active]
 	match phase:
 		ACTIVE:
 			status_label.text = "RAID ACTIVE"
@@ -303,12 +282,13 @@ func _refresh() -> void:
 		_:
 			status_label.text = "TEST MODE" if test_mode else ("BLOCKED" if blocked else "READY")
 			status_label.add_theme_color_override("font_color", ThemeKit.MUTED if test_mode else ThemeKit.GREEN)
-	top_right.visible = not test_mode
+	scrap_chip.get_parent().visible = not test_mode
+	reserve_chip.get_parent().visible = not test_mode
 	army_button.visible = can_manage
 	army_button.text = "Army  ▾" if drawer_open else "Army  ▸"
 	tree_button.visible = can_manage
 	unleash.visible = can_manage
-	unleash.text = "UNLEASH RAID   [Space]" if phase == 0 else "RAID AGAIN   [Space]"
+	unleash.text = "UNLEASH  [Space]" if phase == 0 else "RAID AGAIN  [Space]"
 	result_panel.visible = (phase == VICTORY or phase == DEFEAT) and not test_mode
 	if result_panel.visible:
 		result_title.text = "VICTORY" if phase == VICTORY else "RAID ENDED"
@@ -371,7 +351,7 @@ func _shield_changed(value: float) -> void:
 func _map_label(world: Vector2, title: String) -> void:
 	var p := get_viewport().get_canvas_transform() * world
 	var view := get_viewport_rect().size
-	if p.x < 55 or p.x > view.x - 340 or p.y < 135 or p.y > view.y - 90:
+	if p.x < 55 or p.x > view.x - 55 or p.y < 100 or p.y > view.y - 45:
 		return
 	var font := ThemeDB.fallback_font
 	var width := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16

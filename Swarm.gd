@@ -282,6 +282,47 @@ func damage_area(center: Vector2, radius: float, damage: int) -> int:
 		fallen.emit(deaths)
 	return hits
 
+# Melee swing: hits up to max_targets goblins inside a cone toward direction.
+func damage_arc(center: Vector2, direction: Vector2, radius: float, half_angle: float, damage: int, max_targets: int = 3) -> int:
+	last_deaths = 0
+	if not running or count == 0:
+		return 0
+	var radius_squared := radius * radius
+	var cos_limit := cos(half_angle)
+	var aim := direction.normalized()
+	var picked: Array[int] = []
+	var picked_d: Array[float] = []
+	for i in range(count):
+		var offset := positions[i] - center
+		var d2 := offset.length_squared()
+		if d2 > radius_squared:
+			continue
+		if d2 > 1.0 and aim.dot(offset) < cos_limit * sqrt(d2):
+			continue
+		var at := picked.size()
+		while at > 0 and picked_d[at - 1] > d2:
+			at -= 1
+		picked.insert(at, i)
+		picked_d.insert(at, d2)
+		if picked.size() > max_targets:
+			picked.pop_back()
+			picked_d.pop_back()
+	if picked.is_empty():
+		return 0
+	var hits := picked.size()
+	var deaths := PackedVector2Array()
+	picked.sort()
+	for k in range(picked.size() - 1, -1, -1):
+		var idx: int = picked[k]
+		health[idx] = maxi(0, health[idx] - damage)
+		if health[idx] == 0:
+			deaths.append(positions[idx])
+			_remove_at(idx)
+	last_deaths = deaths.size()
+	if not deaths.is_empty():
+		fallen.emit(deaths)
+	return hits
+
 func nearest_in_radius(center: Vector2, radius: float) -> Vector2:
 	var best := radius * radius
 	var result := Vector2.INF
