@@ -29,7 +29,10 @@ func _run() -> void:
 	main.progress._set_rank("tough_hide", 1)
 	main.progress._set_rank("runner_breeding", 1)
 	main._refresh_hud()
-	await _snap("orc_army_panel.png")
+	await _snap("orc_hud_closed.png")
+	main.hud.toggle_army()
+	await _snap("orc_hud_army.png")
+	main.hud.toggle_army()
 	main._open_camp()
 	await _snap("orc_tree_citadel.png")
 	main.camp.selected = "strong_jaws"

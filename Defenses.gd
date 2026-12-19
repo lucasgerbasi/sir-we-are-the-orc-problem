@@ -13,8 +13,10 @@ const KNIGHT_KIND := 1
 const ARROW_SPEED := 560.0
 const ARROW_LIFE := 1.6
 const ARROW_HIT_RADIUS := 10.0
+const ARROW_TRACK_RADIUS := 34.0
 const KNIGHT_BLOCK_RADIUS := 16.0
 const KNIGHT_CONTACT_RADIUS := 56.0
+const KNIGHT_ENGAGE_RADIUS := 120.0
 const CONTACT_INTERVAL := 0.5
 const CONTACT_MAX_HITS := 6
 
@@ -28,6 +30,8 @@ var knights: Array[Dictionary] = []
 var arrows: Array[Dictionary] = []
 var running := false
 var range_multiplier := 1.0
+var tower_kills := 0
+var knight_kills := 0
 
 func configure(markers: Array) -> void:
 	towers.clear()
@@ -40,6 +44,7 @@ func configure(markers: Array) -> void:
 				"reach": marker.radius,
 				"interval": maxf(0.2, marker.interval),
 				"delay": marker.start_delay,
+				"damage": maxi(1, marker.damage),
 				"health_max": marker.health,
 				"health": marker.health,
 				"alive": true,
@@ -54,6 +59,7 @@ func configure(markers: Array) -> void:
 				"radius": marker.radius,
 				"interval": maxf(0.2, marker.interval),
 				"delay": marker.start_delay,
+				"damage": maxi(1, marker.damage),
 				"time": 0.0,
 				"recoil": 0.0,
 				"aim": Vector2.RIGHT,
@@ -63,6 +69,8 @@ func configure(markers: Array) -> void:
 func start_raid(range_scale: float = 1.0) -> void:
 	range_multiplier = range_scale
 	running = true
+	tower_kills = 0
+	knight_kills = 0
 	arrows.clear()
 	for tower in towers:
 		tower.time = 0.0
@@ -74,7 +82,7 @@ func start_raid(range_scale: float = 1.0) -> void:
 		knight.contact = 0.0
 		knight.swing = 0.0
 		knight.flash = 0.0
-		navigation.add_blocker(to_global(knight.pos), KNIGHT_BLOCK_RADIUS)
+		navigation.add_blocker(to_global(knight.pos), KNIGHT_BLOCK_RADIUS, KNIGHT_ENGAGE_RADIUS)
 	queue_redraw()
 
 func stop_raid() -> void:
@@ -117,6 +125,7 @@ func _update_towers(delta: float) -> void:
 			"pos": origin + Vector2(tower.aim) * 16.0,
 			"target": target,
 			"life": ARROW_LIFE,
+			"damage": int(tower.damage),
 		})
 
 func _update_arrows(delta: float) -> void:
@@ -126,10 +135,19 @@ func _update_arrows(delta: float) -> void:
 		var pos: Vector2 = arrow.pos
 		var target: Vector2 = arrow.target
 		arrow.life = float(arrow.life) - delta
-		var step := Vector2(arrow.target).distance_to(pos)
-		if step <= ARROW_HIT_RADIUS or float(arrow.life) <= 0.0:
-			if step <= ARROW_HIT_RADIUS:
-				swarm.damage_area(pos, ARROW_HIT_RADIUS, 1)
+		# Follow the goblin the arrow was aimed at. If it died, track another
+		# goblin near the old spot.
+		var tracked := swarm.nearest_in_radius(target, ARROW_TRACK_RADIUS)
+		if tracked != Vector2.INF:
+			target = tracked
+			arrow.target = target
+		var step := pos.distance_to(target)
+		if step <= ARROW_HIT_RADIUS or step <= ARROW_SPEED * delta:
+			swarm.damage_area(target, ARROW_HIT_RADIUS, int(arrow.damage))
+			tower_kills += swarm.last_deaths
+			arrows.remove_at(i)
+			continue
+		if float(arrow.life) <= 0.0:
 			arrows.remove_at(i)
 			continue
 		arrow.pos = pos.move_toward(target, ARROW_SPEED * delta)
@@ -144,8 +162,9 @@ func _update_knights(delta: float) -> void:
 		var elapsed: float = float(knight.time) - float(knight.delay)
 		if elapsed >= float(knight.interval):
 			knight.time = float(knight.delay) + fmod(elapsed, float(knight.interval))
-			if swarm.damage_area(center, float(knight.reach), 1) > 0:
+			if swarm.damage_area(center, float(knight.reach), int(knight.damage)) > 0:
 				knight.swing = 0.28
+				knight_kills += swarm.last_deaths
 		knight.contact = float(knight.contact) + delta
 		if float(knight.contact) >= CONTACT_INTERVAL:
 			knight.contact = float(knight.contact) - CONTACT_INTERVAL

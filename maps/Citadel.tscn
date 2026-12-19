@@ -4,8 +4,9 @@
 [ext_resource type="Script" path="res://TerrainRegion.gd" id="region"]
 [ext_resource type="Script" path="res://FlowDebug.gd" id="debug"]
 [ext_resource type="Script" path="res://DefenseMarker.gd" id="defense"]
+[ext_resource type="Script" path="res://MapSpot.gd" id="spot"]
 
-[node name="MapCreator" type="Node2D"]
+[node name="Citadel" type="Node2D"]
 script = ExtResource("layout")
 map_size = Vector2i(2304, 1296)
 gate_half_width = 120.0
@@ -72,64 +73,73 @@ control_points = PackedVector2Array(2087.76, 457.94, 2056.24, 475.47, 1994.47, 4
 [node name="DefensePosts" type="Node2D" parent="."]
 
 [node name="ArcherTower1" type="Marker2D" parent="DefensePosts"]
-position = Vector2(476, 1029)
+position = Vector2(658, 410)
 script = ExtResource("defense")
-radius = 220.0
+radius = 230.0
 interval = 0.85
 
 [node name="ArcherTower2" type="Marker2D" parent="DefensePosts"]
-position = Vector2(906, 1234)
-script = ExtResource("defense")
-radius = 220.0
-interval = 0.9
-start_delay = 0.2
-
-[node name="ArcherTower3" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1457, 1162)
+position = Vector2(977, 904)
 script = ExtResource("defense")
 radius = 230.0
-interval = 0.8
-start_delay = 0.1
+interval = 0.85
+start_delay = 0.20
+
+[node name="ArcherTower3" type="Marker2D" parent="DefensePosts"]
+position = Vector2(1439, 799)
+script = ExtResource("defense")
+radius = 225.0
+interval = 0.80
+start_delay = 0.15
 
 [node name="ArcherTower4" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1826, 986)
+position = Vector2(1632, 457)
 script = ExtResource("defense")
-radius = 200.0
-interval = 0.75
-start_delay = 0.3
+radius = 215.0
+interval = 0.80
+start_delay = 0.30
 
 [node name="Knight1" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1182, 1002)
+position = Vector2(1140, 906)
 script = ExtResource("defense")
 kind = 1
-radius = 40.0
-interval = 0.7
+radius = 44.0
+interval = 0.70
 health = 16.0
 
 [node name="Knight2" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1494, 1050)
+position = Vector2(1373, 732)
 script = ExtResource("defense")
 kind = 1
-radius = 42.0
+radius = 44.0
 interval = 0.75
 health = 14.0
 
 [node name="Knight3" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1806, 966)
+position = Vector2(1514, 586)
 script = ExtResource("defense")
 kind = 1
-radius = 42.0
+radius = 44.0
 interval = 0.75
-health = 16.0
+health = 14.0
 
 [node name="Spawn" type="Marker2D" parent="."]
 position = Vector2(144, 840)
+script = ExtResource("spot")
+label = "SPAWN"
+color = Color(0.9020, 0.6784, 0.3412, 1)
 
 [node name="GateMarker" type="Marker2D" parent="."]
 position = Vector2(2134, 680)
+script = ExtResource("spot")
+label = "GATE"
+color = Color(0.8784, 0.4784, 0.3725, 1)
 
 [node name="BlockArea" type="Marker2D" parent="."]
 position = Vector2(1110, 940)
+script = ExtResource("spot")
+label = "BLOCK"
+color = Color(0.6235, 0.7529, 0.8667, 1)
 
 [node name="FlowDebug" type="Node2D" parent="."]
 visible = false

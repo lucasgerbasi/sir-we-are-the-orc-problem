@@ -42,5 +42,5 @@ script = ExtResource("camera_rig")
 
 [node name="Interface" type="CanvasLayer" parent="."]
 
-[node name="HUD" type="Node2D" parent="Interface" unique_id=470001191]
+[node name="HUD" type="Control" parent="Interface" unique_id=470001191]
 script = ExtResource("6_hud")

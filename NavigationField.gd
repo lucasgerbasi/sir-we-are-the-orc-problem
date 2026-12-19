@@ -85,8 +85,22 @@ func set_blocked(value: bool) -> void:
 	if layout.show_flow_arrows:
 		layout.set_debug_visible(true, blocked, field)
 
-func add_blocker(pos: Vector2, radius: float) -> void:
-	blockers.append({"pos": pos, "radius": radius})
+func add_blocker(pos: Vector2, radius: float, engage: float = 0.0) -> void:
+	blockers.append({"pos": pos, "radius": radius, "engage": engage})
+
+# Returns the blocker that goblins near p should attack, or Vector2.INF.
+func blocker_engage(p: Vector2) -> Vector2:
+	var best := Vector2.INF
+	var best_d := INF
+	for blocker in blockers:
+		var reach: float = float(blocker.get("engage", 0.0))
+		if reach <= 0.0:
+			continue
+		var d := p.distance_squared_to(blocker.pos)
+		if d <= reach * reach and d < best_d:
+			best_d = d
+			best = blocker.pos
+	return best
 
 func remove_blocker(pos: Vector2) -> void:
 	for i in range(blockers.size() - 1, -1, -1):

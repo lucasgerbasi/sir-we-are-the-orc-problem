@@ -41,6 +41,7 @@ var ball_radius := 5.5
 var diameter := 11.0
 var sim_ms := 0.0
 var upload_ms := 0.0
+var last_deaths := 0
 
 func _ready() -> void:
 	rng.seed = 721
@@ -188,6 +189,12 @@ func _physics_process(delta: float) -> void:
 			continue
 		var flow := navigation.flow_at(p)
 		var desired := flow.rotated(lanes[i] * 0.0008) * speeds[i]
+		# Goblins near a living knight stop and attack it instead of passing.
+		var knight_pos := navigation.blocker_engage(p)
+		if knight_pos != Vector2.INF:
+			var to_knight := knight_pos - p
+			if to_knight.length_squared() > 0.01:
+				desired = to_knight.normalized() * speeds[i]
 		var v := velocities[i].move_toward(desired, delta * 420.0)
 		var next := p + (v + knockback[i]) * delta
 		knockback[i] = knockback[i].move_toward(Vector2.ZERO, 230.0 * delta)
@@ -253,6 +260,7 @@ func _remove_at(i: int) -> void:
 # Tower and knight attacks: damage every goblin inside the circle.
 # Returns the number of goblins that were hit.
 func damage_area(center: Vector2, radius: float, damage: int) -> int:
+	last_deaths = 0
 	if not running or count == 0:
 		return 0
 	var deaths := PackedVector2Array()
@@ -269,6 +277,7 @@ func damage_area(center: Vector2, radius: float, damage: int) -> int:
 				_remove_at(i)
 				continue
 		i += 1
+	last_deaths = deaths.size()
 	if not deaths.is_empty():
 		fallen.emit(deaths)
 	return hits

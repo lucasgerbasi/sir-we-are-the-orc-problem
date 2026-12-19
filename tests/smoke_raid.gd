@@ -50,15 +50,21 @@ func _run() -> void:
 		var towers: int = main.defenses.towers.size()
 		var knights: int = main.defenses.knights.size()
 		main._start_raid()
+		var min_hp := []
+		var falls := 0
+		for knight in main.defenses.knights:
+			min_hp.append(float(knight.health_max))
+			falls += 0
 		for frame in range(1500):
 			await physics_frame
+			for i in range(main.defenses.knights.size()):
+				var knight: Dictionary = main.defenses.knights[i]
+				min_hp[i] = minf(float(min_hp[i]), float(knight.health))
 		var alive := 0
-		var hp := []
 		for knight in main.defenses.knights:
 			if knight.alive:
 				alive += 1
-			hp.append(snappedf(float(knight.health), 0.1))
-		print("map ", level, ": towers=", towers, " knights=", knights, " -> phase=", main.phase, " gate=", main.gate_hp, "/", main.raid_gate_max_hp, " goblins=", main.swarm.count, " knights_alive=", alive, " knight_hp=", hp, " blockers=", main.navigation.blockers.size(), " earned=", main.raid_earned)
+		print("map ", level, ": towers=", towers, " knights=", knights, " -> phase=", main.phase, " gate=", main.gate_hp, "/", main.raid_gate_max_hp, " goblins=", main.swarm.count, " knight_min_hp=", min_hp, " knight_kills=", main.defenses.knight_kills, " tower_kills=", main.defenses.tower_kills, " earned=", main.raid_earned)
 		main.queue_free()
 		await process_frame
 
@@ -80,5 +86,5 @@ func _run() -> void:
 	for knight in main.defenses.knights:
 		if knight.alive:
 			alive_stress += 1
-	print("stress 4000 citadel: phase=", main.phase, " gate=", main.gate_hp, "/", main.raid_gate_max_hp, " goblins=", main.swarm.count, " knights_alive=", alive_stress, " blockers=", main.navigation.blockers.size(), " closest_goblin_to_knight=", snappedf(closest, 0.1))
+	print("stress 4000 citadel: phase=", main.phase, " gate=", main.gate_hp, "/", main.raid_gate_max_hp, " goblins=", main.swarm.count, " knights_alive=", alive_stress, " blockers=", main.navigation.blockers.size(), " closest_goblin_to_knight=", snappedf(closest, 0.1), " tower_kills=", main.defenses.tower_kills, " knight_kills=", main.defenses.knight_kills)
 	quit(0)

@@ -4,8 +4,9 @@
 [ext_resource type="Script" path="res://TerrainRegion.gd" id="region"]
 [ext_resource type="Script" path="res://FlowDebug.gd" id="debug"]
 [ext_resource type="Script" path="res://DefenseMarker.gd" id="defense"]
+[ext_resource type="Script" path="res://MapSpot.gd" id="spot"]
 
-[node name="MapCreator" type="Node2D"]
+[node name="Outpost" type="Node2D"]
 script = ExtResource("layout")
 map_size = Vector2i(2304, 1296)
 gate_half_width = 120.0
@@ -52,42 +53,51 @@ control_points = PackedVector2Array(1953.11, 438.87, 1929.39, 463.79, 1867.14, 4
 [node name="DefensePosts" type="Node2D" parent="."]
 
 [node name="ArcherTower1" type="Marker2D" parent="DefensePosts"]
-position = Vector2(873, 1149)
+position = Vector2(602, 658)
 script = ExtResource("defense")
 radius = 230.0
 interval = 0.85
 
 [node name="ArcherTower2" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1718, 758)
+position = Vector2(1695, 773)
 script = ExtResource("defense")
-radius = 210.0
-interval = 0.8
-start_delay = 0.3
+radius = 220.0
+interval = 0.80
+start_delay = 0.25
 
 [node name="Knight1" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1266, 1026)
+position = Vector2(1094, 750)
 script = ExtResource("defense")
 kind = 1
-radius = 40.0
+radius = 44.0
 interval = 0.75
 health = 12.0
 
 [node name="Knight2" type="Marker2D" parent="DefensePosts"]
-position = Vector2(1518, 918)
+position = Vector2(1496, 765)
 script = ExtResource("defense")
 kind = 1
-radius = 42.0
-interval = 0.8
-health = 9.0
+radius = 44.0
+interval = 0.80
+health = 10.0
 
 [node name="Spawn" type="Marker2D" parent="."]
 position = Vector2(144, 840)
+script = ExtResource("spot")
+label = "SPAWN"
+color = Color(0.9020, 0.6784, 0.3412, 1)
 
 [node name="GateMarker" type="Marker2D" parent="."]
 position = Vector2(2134, 680)
+script = ExtResource("spot")
+label = "GATE"
+color = Color(0.8784, 0.4784, 0.3725, 1)
 
 [node name="BlockArea" type="Marker2D" parent="."]
 position = Vector2(1170, 810)
+script = ExtResource("spot")
+label = "BLOCK"
+color = Color(0.6235, 0.7529, 0.8667, 1)
 
 [node name="FlowDebug" type="Node2D" parent="."]
 visible = false

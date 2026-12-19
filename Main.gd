@@ -12,7 +12,6 @@ const ScrapType = preload("res://Scrap.gd")
 const BloodType = preload("res://BloodStains.gd")
 const CampType = preload("res://WarCamp.gd")
 const Entrance = preload("res://CampEntrance.gd")
-const ArmyType = preload("res://ArmyPanel.gd")
 const CameraType = preload("res://CameraRig.gd")
 
 @export var save_progress := true
@@ -28,7 +27,6 @@ var result_reason := ""
 var hud_clock := 0.0
 var fps := 0.0
 var camp: CampType
-var army: ArmyType
 
 @onready var navigation: Nav = $NavigationField
 @onready var gate: GateType = $Gate
@@ -62,6 +60,10 @@ func _ready() -> void:
 	swarm.exhausted.connect(_on_exhausted)
 	defenses.defender_fallen.connect(_on_defender_fallen)
 	loot.collected.connect(_on_collected)
+	hud.setup(progress)
+	hud.tree_requested.connect(_open_camp)
+	hud.start_requested.connect(_start_raid)
+	hud.travel_requested.connect(_travel)
 	hud.set_markers(navigation.spawn_position, navigation.gate_position)
 	gate.position = navigation.gate_position
 	gate.set_span(navigation.gate_half_width)
@@ -70,13 +72,6 @@ func _ready() -> void:
 		defenses.configure(posts.get_children())
 	blockage.visible = navigation.blocked
 	camera.setup(navigation.map_size, navigation.spawn_position)
-	army = ArmyType.new()
-	army.progress = progress
-	$Interface.add_child(army)
-	army.changed.connect(_refresh_hud)
-	army.tree_requested.connect(_open_camp)
-	army.start_requested.connect(_start_raid)
-	army.travel_requested.connect(_travel)
 	camp = CampType.new()
 	camp.progress = progress
 	camp.visible = false
@@ -166,14 +161,14 @@ func _on_exhausted() -> void:
 func _open_camp() -> void:
 	if phase == RaidPhase.ACTIVE or stress_target != 0:
 		return
-	army.hide()
+	hud.visible = false
 	camp.show()
 	camera.controls_enabled = false
 	camp.refresh()
 
 func _close_camp() -> void:
 	camp.hide()
-	army.show()
+	hud.visible = true
 	camera.controls_enabled = true
 	_refresh_hud()
 
@@ -192,6 +187,8 @@ func _toggle_blockage() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if camp != null and camp.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			_close_camp()
 		return
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
@@ -200,6 +197,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_start_raid()
 		KEY_T:
 			_open_camp()
+		KEY_C:
+			hud.toggle_army()
 		KEY_U:
 			if phase != RaidPhase.ACTIVE and stress_target == 0:
 				progress.buy_reserve()
@@ -225,11 +224,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_prepare_raid()
 
 func _refresh_hud() -> void:
-	if is_instance_valid(army):
-		army.visible = phase != RaidPhase.ACTIVE and stress_target == 0 and not (is_instance_valid(camp) and camp.visible)
-		army.refresh(result_reason)
-	hud.update_display(phase, gate_hp, raid_gate_max_hp, _selected_reserve(), swarm.count, progress.bank, raid_earned, false, stress_target > 0, fps, swarm.sim_ms, result_reason, navigation.blocked)
-	hud.set_campaign(progress.level + 1, Progress.NAMES[progress.level])
+	if is_instance_valid(hud):
+		hud.update_display(phase, gate_hp, raid_gate_max_hp, swarm.count, raid_earned, stress_target > 0, fps, swarm.sim_ms, result_reason, navigation.blocked)
 
 func _process(delta: float) -> void:
 	if phase == RaidPhase.ACTIVE and swarm.count > 0:
