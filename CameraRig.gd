@@ -7,6 +7,7 @@ var controls_enabled := true
 var saved_position := Vector2.ZERO
 var saved_zoom := 1.0
 var dragging := false
+var drag_anchor := Vector2.ZERO
 var following := false
 var follow_available := false
 var follow_target := Vector2.ZERO
@@ -45,8 +46,6 @@ func stop_follow() -> void:
 func set_follow_target(target: Vector2) -> void:
 	follow_target = target
 
-# Smallest zoom that still fills the whole screen with the map, so the empty
-# space around the map is never visible.
 func _fit_zoom() -> float:
 	var view := get_viewport_rect().size
 	return maxf(view.x / bounds.x, view.y / bounds.y) * 1.002
@@ -95,12 +94,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_MIDDLE or event.button_index == MOUSE_BUTTON_RIGHT:
 			dragging = event.pressed
+			if dragging:
+				drag_anchor = get_global_mouse_position()
 		if event.pressed and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
-			var before: Vector2 = get_viewport().get_canvas_transform().affine_inverse() * event.position
+			var before := get_global_mouse_position()
 			var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15
 			zoom = Vector2.ONE * clampf(zoom.x * factor, _fit_zoom(), 3.0)
 			force_update_scroll()
-			var after: Vector2 = get_viewport().get_canvas_transform().affine_inverse() * event.position
+			var after := get_global_mouse_position()
 			position += before - after
 			overview = false
 			following = false
@@ -109,9 +110,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 	if event is InputEventMouseMotion and dragging:
 		following = false
-		position -= event.relative / zoom
 		overview = false
+		position += drag_anchor - get_global_mouse_position()
 		_clamp_position()
+		force_update_scroll()
 
 func _process(delta: float) -> void:
 	if not controls_enabled:

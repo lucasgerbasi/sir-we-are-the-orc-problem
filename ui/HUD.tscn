@@ -1,0 +1,354 @@
+[gd_scene format=3 uid="uid://cap0p0kopq2op"]
+
+[ext_resource type="Script" uid="uid://c0tbma11g202r" path="res://HUD.gd" id="1_hud"]
+[ext_resource type="Theme" uid="uid://lqhbsvrq761f" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="PackedScene" uid="uid://bp4k0ysg7adgn" path="res://ui/AbilityBar.tscn" id="3_bar"]
+[ext_resource type="FontFile" uid="uid://bvgxqpe3sqfh" path="res://Jersey15-Regular.ttf" id="4_3q2by"]
+[ext_resource type="Script" uid="uid://dgt750cxck7ib" path="res://ui/Reticle.gd" id="4_reticle"]
+[ext_resource type="Script" uid="uid://c6m87icqr86kc" path="res://ui/GateMeter.gd" id="5_meter"]
+[ext_resource type="Script" uid="uid://dks234ycswor2" path="res://ui/MapTag.gd" id="6_tag"]
+
+[sub_resource type="Theme" id="Theme_rqugq"]
+
+[sub_resource type="Theme" id="Theme_3q2by"]
+
+[node name="HUD" type="Control" unique_id=1031036499]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_hud")
+
+[node name="TopBar" type="Panel" parent="." unique_id=1162222283]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 48.0
+grow_horizontal = 2
+
+[node name="Row" type="HBoxContainer" parent="TopBar" unique_id=56079784]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 12.0
+offset_right = -12.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 8
+
+[node name="BarTitle" type="Label" parent="TopBar/Row" unique_id=1246666478]
+layout_mode = 2
+mouse_filter = 0
+mouse_default_cursor_shape = 2
+theme = SubResource("Theme_rqugq")
+theme_type_variation = &"HeaderLabel"
+theme_override_font_sizes/font_size = 36
+text = "1. Muddy Turnip Outpost"
+
+[node name="StatusLabel" type="Label" parent="TopBar/Row" unique_id=936359405]
+layout_mode = 2
+theme_type_variation = &"SmallLabel"
+theme_override_font_sizes/font_size = 16
+text = "READY"
+
+[node name="Sep" type="VSeparator" parent="TopBar/Row" unique_id=1349479487]
+layout_mode = 2
+
+[node name="ScrapChip" type="PanelContainer" parent="TopBar/Row" unique_id=78694261]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"ChipPanel"
+
+[node name="ScrapLabel" type="Label" parent="TopBar/Row/ScrapChip" unique_id=252238928]
+layout_mode = 2
+theme_type_variation = &"ChipLabel"
+theme_override_font_sizes/font_size = 24
+text = "Scrap 0"
+
+[node name="TrophyChip" type="PanelContainer" parent="TopBar/Row" unique_id=158839067]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"ChipPanel"
+
+[node name="TrophyLabel" type="Label" parent="TopBar/Row/TrophyChip" unique_id=163311671]
+layout_mode = 2
+theme_type_variation = &"ChipLabel"
+theme_override_font_sizes/font_size = 24
+text = "Trophies 0"
+
+[node name="ReserveChip" type="PanelContainer" parent="TopBar/Row" unique_id=1312876641]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"ChipPanel"
+
+[node name="ReserveLabel" type="Label" parent="TopBar/Row/ReserveChip" unique_id=107335892]
+layout_mode = 2
+theme_type_variation = &"ChipLabel"
+theme_override_font_sizes/font_size = 24
+text = "Reserve 0"
+
+[node name="Spacer" type="Control" parent="TopBar/Row" unique_id=149401224]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="CampaignButton" type="Button" parent="TopBar/Row" unique_id=240198194]
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+theme_type_variation = &"CompactButton"
+theme_override_font_sizes/font_size = 24
+text = "Campaign [L]"
+
+[node name="WarbandButton" type="Button" parent="TopBar/Row" unique_id=1511184401]
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+theme_type_variation = &"CompactButton"
+theme_override_font_sizes/font_size = 24
+text = "Warband [C]"
+
+[node name="ArsenalButton" type="Button" parent="TopBar/Row" unique_id=1199687291]
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+theme_type_variation = &"CompactButton"
+theme_override_font_sizes/font_size = 24
+text = "Arsenal [T]"
+
+[node name="Unleash" type="Button" parent="TopBar/Row" unique_id=391890295]
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+theme_type_variation = &"PrimaryButton"
+theme_override_font_sizes/font_size = 24
+text = "WAAAAAAAGH!!! [Space]"
+
+[node name="RaidHud" type="Control" parent="." unique_id=1921414416]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="RoyalFavorPanel" type="PanelContainer" parent="RaidHud"]
+visible = false
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -318.0
+offset_top = 20.0
+offset_right = -20.0
+offset_bottom = 88.0
+grow_horizontal = 0
+theme_type_variation = &"ChipPanel"
+mouse_filter = 2
+
+[node name="Column" type="VBoxContainer" parent="RaidHud/RoyalFavorPanel"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="RoyalFavorLabel" type="Label" parent="RaidHud/RoyalFavorPanel/Column"]
+layout_mode = 2
+theme_type_variation = &"ChipLabel"
+theme_override_font_sizes/font_size = 22
+text = "ROYAL FAVOR  0 / 100   (EARNED FROM KILLS)"
+horizontal_alignment = 1
+mouse_filter = 2
+
+[node name="RoyalFavorBar" type="ProgressBar" parent="RaidHud/RoyalFavorPanel/Column"]
+custom_minimum_size = Vector2(0, 14)
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 100.0
+show_percentage = false
+value = 0.0
+mouse_filter = 2
+
+[node name="GateMeter" type="Control" parent="RaidHud" unique_id=2099503836]
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -200.0
+offset_top = 30.0
+offset_right = 200.0
+offset_bottom = 70.0
+grow_horizontal = 2
+mouse_filter = 2
+script = ExtResource("5_meter")
+
+[node name="GateLabel" type="Label" parent="RaidHud/GateMeter" unique_id=74995101]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.902, 0.9098, 0.9216, 1)
+theme_override_colors/font_outline_color = Color(0.03, 0.04, 0.03, 1)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 36
+text = "GATE: 0 / 0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Counters" type="PanelContainer" parent="RaidHud" unique_id=794221595]
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -139.5
+offset_top = 80.0
+offset_right = 139.5
+offset_bottom = 112.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_type_variation = &"ChipPanel"
+
+[node name="CountersLabel" type="Label" parent="RaidHud/Counters" unique_id=1938056348]
+layout_mode = 2
+theme_type_variation = &"ChipLabel"
+theme_override_font_sizes/font_size = 24
+text = "GOBBOS STANDIN': 0  |  DEAD 'UNS: 0"
+
+[node name="SapperHint" type="Label" parent="RaidHud"]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -150.0
+offset_top = 116.0
+offset_right = 150.0
+offset_bottom = 142.0
+grow_horizontal = 2
+theme_type_variation = &"GoldLabel"
+theme_override_font_sizes/font_size = 22
+text = "D  DETONATE SAPPERS"
+horizontal_alignment = 1
+
+[node name="ResultPanel" type="PanelContainer" parent="." unique_id=96477854]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -230.0
+offset_top = 64.0
+offset_right = 270.0
+offset_bottom = 310.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="Column" type="VBoxContainer" parent="ResultPanel" unique_id=943931291]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ResultTitle" type="Label" parent="ResultPanel/Column" unique_id=645389495]
+layout_mode = 2
+theme_type_variation = &"TitleLabel"
+theme_override_fonts/font = ExtResource("4_3q2by")
+theme_override_font_sizes/font_size = 124
+text = "VICTORY"
+horizontal_alignment = 1
+
+[node name="ResultReason" type="Label" parent="ResultPanel/Column" unique_id=624019773]
+layout_mode = 2
+theme = SubResource("Theme_3q2by")
+theme_type_variation = &"MutedLabel"
+theme_override_font_sizes/font_size = 36
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="KingdomStats" type="Label" parent="ResultPanel/Column"]
+visible = false
+layout_mode = 2
+theme_type_variation = &"MutedLabel"
+theme_override_font_sizes/font_size = 25
+horizontal_alignment = 1
+autowrap_mode = 3
+text = "ROYAL FAVOR"
+
+[node name="AbilityBar" parent="." unique_id=2043190915 instance=ExtResource("3_bar")]
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -150.0
+offset_top = -122.0
+offset_right = 150.0
+offset_bottom = -10.0
+grow_horizontal = 2
+grow_vertical = 0
+
+[node name="LoadoutPicker" type="PanelContainer" parent="." unique_id=1260204633]
+visible = false
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -230.0
+offset_top = -132.0
+offset_right = 230.0
+offset_bottom = -132.0
+grow_horizontal = 2
+grow_vertical = 0
+
+[node name="Column" type="VBoxContainer" parent="LoadoutPicker" unique_id=250313879]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="PickerTitle" type="Label" parent="LoadoutPicker/Column" unique_id=572078320]
+layout_mode = 2
+theme_type_variation = &"HeaderLabel"
+theme_override_font_sizes/font_size = 26
+text = "SELECT ABILITY"
+
+[node name="PickerList" type="VBoxContainer" parent="LoadoutPicker/Column" unique_id=62395136]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Reticle" type="Control" parent="." unique_id=1450051709]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("4_reticle")
+
+[node name="SpawnTag" type="Label" parent="." unique_id=766125243]
+visible = false
+layout_mode = 0
+offset_right = 60.0
+offset_bottom = 20.0
+theme_type_variation = &"TagLabel"
+text = "SPAWN"
+script = ExtResource("6_tag")
+
+[node name="GateTag" type="Label" parent="." unique_id=653417608]
+visible = false
+layout_mode = 0
+offset_right = 60.0
+offset_bottom = 20.0
+theme_type_variation = &"TagLabel"
+text = "GATE"
+script = ExtResource("6_tag")
+title = "GATE"

@@ -1,0 +1,65 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://ui/MapCard.gd" id="1_card"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+
+[node name="MapCard" type="PanelContainer"]
+theme = ExtResource("2_theme")
+script = ExtResource("1_card")
+
+[node name="Row" type="HBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Info" type="VBoxContainer" parent="Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Heading" type="HBoxContainer" parent="Row/Info"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="MapName" type="Label" parent="Row/Info/Heading"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"TitleLabel"
+text = "1. Map"
+
+[node name="StatusLabel" type="Label" parent="Row/Info/Heading"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"SmallLabel"
+text = "READY"
+
+[node name="CurrentLabel" type="Label" parent="Row/Info/Heading"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"SmallLabel"
+text = "[CURRENT]"
+
+[node name="TrophyLabel" type="Label" parent="Row/Info"]
+layout_mode = 2
+theme_type_variation = &"MutedLabel"
+text = "Trophy:"
+
+[node name="Challenge1" type="Label" parent="Row/Info"]
+layout_mode = 2
+theme_type_variation = &"SmallLabel"
+text = "[ ] Challenge"
+
+[node name="Challenge2" type="Label" parent="Row/Info"]
+layout_mode = 2
+theme_type_variation = &"SmallLabel"
+text = "[ ] Challenge"
+
+[node name="Side" type="VBoxContainer" parent="Row"]
+layout_mode = 2
+alignment = 1
+
+[node name="Deploy" type="Button" parent="Row/Side"]
+custom_minimum_size = Vector2(130, 36)
+layout_mode = 2
+focus_mode = 0
+text = "Deploy"

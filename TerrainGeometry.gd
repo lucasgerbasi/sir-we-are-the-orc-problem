@@ -3,34 +3,50 @@ extends RefCounted
 
 const MASK_CELL := 2.0
 const BUCKET := 24.0
-const MARGIN := 8.0
+const MARGIN := 20.0
 const EDGE_BUCKET := 48.0
+# safe_mask is deliberately conservative for the common 5.5-7px unit radius.
+# Larger units must use the exact boundary-distance query.
+const FAST_SAFE_RADIUS := 7.0
+const SAFE_CLEARANCE := 9.0
+const SIMPLIFY_TOLERANCE_SQ := 0.04
 
 var world_size := Vector2i.ZERO
 var mask_size := Vector2i.ZERO
 var mask := PackedByteArray()
+var safe_mask := PackedByteArray()
 var buckets: Dictionary = {}
+var boundary_segments: Array[PackedVector2Array] = []
+var has_boundaries := false
 
 func build(roads: Array, walls: Array, dimensions: Vector2i, boundaries: bool = true) -> void:
 	world_size = dimensions
 	mask_size = Vector2i(ceili(dimensions.x / MASK_CELL), ceili(dimensions.y / MASK_CELL))
 	mask.resize(mask_size.x * mask_size.y)
 	mask.fill(0)
+	safe_mask.resize(mask_size.x * mask_size.y)
+	safe_mask.fill(0)
 	buckets.clear()
+	boundary_segments.clear()
+	has_boundaries = false
 	var shapes: Array = []
 	for road in roads:
-		var pts := _simplify(road.points)
+		var pts := _simplify_contour(road.points)
+		if pts.size() < 3:
+			continue
 		shapes.append(pts)
-		_raster(pts, road.cost)
+		_raster(pts, int(road.cost))
 	var wall_shapes: Array = []
 	for wall in walls:
-		var pts := _simplify(wall.points)
+		var pts := _simplify_contour(wall.points)
+		if pts.size() < 3:
+			continue
 		wall_shapes.append(pts)
 		_raster(pts, 0)
+	for i in range(mask.size()):
+		safe_mask[i] = 1 if mask[i] != 0 else 0
 	if not boundaries:
 		return
-	# Index nearby edges before splitting intersections. Large maps only compare
-	# edges that occupy the same spatial buckets.
 	var segments: Array = []
 	var index: Dictionary = {}
 	for pts in shapes + wall_shapes:
@@ -66,56 +82,97 @@ func build(roads: Array, walls: Array, dimensions: Vector2i, boundaries: bool = 
 				continue
 			var hit = Geometry2D.segment_intersects_segment(a, b, segments[id][0], segments[id][1])
 			if hit != null:
-				cuts.append(clampf((Vector2(hit) - a).dot(d) / d.length_squared(), 0, 1))
+				var t := clampf((Vector2(hit) - a).dot(d) / maxf(d.length_squared(), 0.00001), 0.0, 1.0)
+				if t > 0.0001 and t < 0.9999:
+					cuts.append(t)
 		cuts.sort()
-		var normal := d.orthogonal().normalized() * 0.3
-		for k in range(cuts.size() - 1):
-			if cuts[k + 1] - cuts[k] < 0.00001:
+		var unique_cuts: Array[float] = []
+		for cut in cuts:
+			if unique_cuts.is_empty() or absf(cut - unique_cuts[unique_cuts.size() - 1]) > 0.0001:
+				unique_cuts.append(cut)
+		for k in range(unique_cuts.size() - 1):
+			if unique_cuts[k + 1] - unique_cuts[k] < 0.00001:
 				continue
-			var start := a + d * cuts[k]
-			var end := a + d * cuts[k + 1]
+			var start := a + d * unique_cuts[k]
+			var end := a + d * unique_cuts[k + 1]
+			var boundary_direction := end - start
+			if boundary_direction.length_squared() < 0.0025:
+				continue
+			# A small adaptive offset avoids classifying points directly on the
+			# polygon edge without jumping across short intersection fragments.
+			var normal_distance := clampf(boundary_direction.length() * 0.15, 0.08, 0.75)
+			var normal := boundary_direction.orthogonal().normalized() * normal_distance
 			var mid := (start + end) * 0.5
 			if _inside(mid + normal, shapes, wall_shapes) != _inside(mid - normal, shapes, wall_shapes):
 				_add_boundary(start, end)
+				_carve_safe_mask(start, end, SAFE_CLEARANCE)
+	has_boundaries = not boundary_segments.is_empty()
 
-func _simplify(points: PackedVector2Array) -> PackedVector2Array:
-	if points.size() < 5:
-		return points
-	# Split the closed contour in two for Douglas-Peucker simplification.
-	var far := 1
-	for i in range(2, points.size()):
-		if points[0].distance_squared_to(points[i]) > points[0].distance_squared_to(points[far]):
-			far = i
-	var a := points.slice(0, far + 1)
-	var b := points.slice(far)
-	b.append(points[0])
-	var result := _simplify_open(a)
-	var tail := _simplify_open(b)
-	for i in range(1, tail.size() - 1):
-		result.append(tail[i])
-	return result if result.size() >= 3 else points
+func _simplify_contour(points: PackedVector2Array) -> PackedVector2Array:
+	var cleaned := PackedVector2Array()
+	for point in points:
+		if cleaned.is_empty() or cleaned[cleaned.size() - 1].distance_squared_to(point) > 0.0001:
+			cleaned.append(point)
+	if cleaned.size() > 1 and cleaned[0].distance_squared_to(cleaned[cleaned.size() - 1]) <= 0.0001:
+		cleaned.resize(cleaned.size() - 1)
+	if cleaned.size() < 5:
+		return cleaned
+	# Keep a very small RDP error bound to reduce redundant baked-curve edges
+	# without replacing a rounded corner with a visibly or physically flat chord.
+	var farthest := 1
+	for i in range(2, cleaned.size()):
+		if cleaned[0].distance_squared_to(cleaned[i]) > cleaned[0].distance_squared_to(cleaned[farthest]):
+			farthest = i
+	var first_half := _simplify_open(cleaned.slice(0, farthest + 1))
+	var second_half_points := cleaned.slice(farthest)
+	second_half_points.append(cleaned[0])
+	var second_half := _simplify_open(second_half_points)
+	for i in range(1, second_half.size() - 1):
+		first_half.append(second_half[i])
+	return first_half if first_half.size() >= 3 else cleaned
 
 func _simplify_open(points: PackedVector2Array) -> PackedVector2Array:
 	if points.size() <= 2:
 		return points
-	var a := points[0]
-	var b := points[points.size() - 1]
-	var d := b - a
-	var best := 0.25
-	var split := -1
+	var start: Vector2 = points[0]
+	var end: Vector2 = points[points.size() - 1]
+	var direction := end - start
+	var best_distance_sq := SIMPLIFY_TOLERANCE_SQ
+	var split_index := -1
 	for i in range(1, points.size() - 1):
-		var t := clampf((points[i] - a).dot(d) / maxf(d.length_squared(), 0.00001), 0, 1)
-		var dist := points[i].distance_squared_to(a + d * t)
-		if dist > best:
-			best = dist
-			split = i
-	if split < 0:
-		return PackedVector2Array([a, b])
-	var left := _simplify_open(points.slice(0, split + 1))
-	var right := _simplify_open(points.slice(split))
+		var t := clampf((points[i] - start).dot(direction) / maxf(direction.length_squared(), 0.00001), 0.0, 1.0)
+		var distance_sq := points[i].distance_squared_to(start + direction * t)
+		if distance_sq > best_distance_sq:
+			best_distance_sq = distance_sq
+			split_index = i
+	if split_index < 0:
+		return PackedVector2Array([start, end])
+	var left := _simplify_open(points.slice(0, split_index + 1))
+	var right := _simplify_open(points.slice(split_index))
 	left.resize(left.size() - 1)
 	left.append_array(right)
 	return left
+
+func _carve_safe_mask(a: Vector2, b: Vector2, radius: float) -> void:
+	var r2 := radius * radius
+	var d := b - a
+	var d_len_sq := maxf(d.length_squared(), 0.00001)
+	var lo := (a.min(b) - Vector2.ONE * (radius + MASK_CELL)) / MASK_CELL
+	var hi := (a.max(b) + Vector2.ONE * (radius + MASK_CELL)) / MASK_CELL
+	var x0 := clampi(floori(lo.x), 0, mask_size.x - 1)
+	var x1 := clampi(ceili(hi.x), 0, mask_size.x - 1)
+	var y0 := clampi(floori(lo.y), 0, mask_size.y - 1)
+	var y1 := clampi(ceili(hi.y), 0, mask_size.y - 1)
+	for y in range(y0, y1 + 1):
+		var py := (float(y) + 0.5) * MASK_CELL
+		for x in range(x0, x1 + 1):
+			var idx := y * mask_size.x + x
+			if safe_mask[idx] == 0:
+				continue
+			var p := Vector2((float(x) + 0.5) * MASK_CELL, py)
+			var t := clampf((p - a).dot(d) / d_len_sq, 0.0, 1.0)
+			if p.distance_squared_to(a + d * t) <= r2:
+				safe_mask[idx] = 0
 
 func _inside(p: Vector2, roads: Array, walls: Array) -> bool:
 	var on_road := false
@@ -159,6 +216,10 @@ func _raster(points: PackedVector2Array, value: int) -> void:
 					mask[idx] = value
 
 func _add_boundary(a: Vector2, b: Vector2) -> void:
+	if a.distance_squared_to(b) < 0.0001:
+		return
+	var segment := PackedVector2Array([a, b])
+	boundary_segments.append(segment)
 	var low := (a.min(b) - Vector2.ONE * MARGIN) / BUCKET
 	var high := (a.max(b) + Vector2.ONE * MARGIN) / BUCKET
 	for y in range(floori(low.y), floori(high.y) + 1):
@@ -166,7 +227,7 @@ func _add_boundary(a: Vector2, b: Vector2) -> void:
 			var key := Vector2i(x, y)
 			if not buckets.has(key):
 				buckets[key] = []
-			buckets[key].append([a, b])
+			buckets[key].append(segment)
 
 func cost_at(p: Vector2) -> int:
 	var x := floori(p.x / MASK_CELL)
@@ -179,13 +240,20 @@ func contains(p: Vector2) -> bool:
 	return cost_at(p) != 0
 
 func safe(p: Vector2, radius: float) -> bool:
-	if not contains(p):
+	var x := floori(p.x / MASK_CELL)
+	var y := floori(p.y / MASK_CELL)
+	if x < 0 or y < 0 or x >= mask_size.x or y >= mask_size.y:
 		return false
-	var key := Vector2i(floori(p.x / BUCKET), floori(p.y / BUCKET))
-	for segment in buckets.get(key, []):
+	if mask[y * mask_size.x + x] == 0:
+		return false
+	var bucket = buckets.get(Vector2i(floori(p.x / BUCKET), floori(p.y / BUCKET)))
+	if bucket == null:
+		return true
+	var r2 := radius * radius
+	for segment in bucket:
 		var a: Vector2 = segment[0]
 		var d: Vector2 = segment[1] - a
-		var t := clampf((p - a).dot(d) / maxf(d.length_squared(), 0.00001), 0, 1)
-		if p.distance_squared_to(a + d * t) < radius * radius:
+		var t := clampf((p - a).dot(d) / maxf(d.length_squared(), 0.00001), 0.0, 1.0)
+		if p.distance_squared_to(a + d * t) <= r2:
 			return false
 	return true

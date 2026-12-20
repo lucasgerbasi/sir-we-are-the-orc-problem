@@ -1,0 +1,294 @@
+[gd_scene format=3 uid="uid://bp0ng76w6pfew"]
+
+[ext_resource type="Script" uid="uid://bwiffm2nhu8oc" path="res://WarCamp.gd" id="1_camp"]
+[ext_resource type="Theme" uid="uid://lqhbsvrq761f" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" uid="uid://dx40gjj5mk48m" path="res://ui/ArsenalTree.gd" id="3_tree"]
+[ext_resource type="Script" uid="uid://dbjc4ap3jd7cn" path="res://ui/Medallion.gd" id="4_medallion"]
+
+[sub_resource type="ButtonGroup" id="BG_tabs"]
+
+[sub_resource type="Theme" id="Theme_rqugq"]
+
+[node name="WarCamp" type="Control" unique_id=1269534871]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_camp")
+
+[node name="Backdrop" type="ColorRect" parent="." unique_id=575668953]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.070588, 0.078431, 0.090196, 1)
+
+[node name="ArsenalTree" type="Control" parent="." unique_id=386701917]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("3_tree")
+
+[node name="Tabs" type="HBoxContainer" parent="." unique_id=1027932407]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 16.0
+offset_top = 10.0
+offset_right = -16.0
+offset_bottom = 44.0
+grow_horizontal = 2
+theme_override_constants/separation = 6
+
+[node name="CampaignTab" type="Button" parent="Tabs" unique_id=99187150]
+custom_minimum_size = Vector2(130, 32)
+layout_mode = 2
+focus_mode = 0
+toggle_mode = true
+button_pressed = true
+button_group = SubResource("BG_tabs")
+text = "Campaign [L]"
+
+[node name="WarbandTab" type="Button" parent="Tabs" unique_id=681600650]
+custom_minimum_size = Vector2(130, 32)
+layout_mode = 2
+focus_mode = 0
+theme = SubResource("Theme_rqugq")
+toggle_mode = true
+button_group = SubResource("BG_tabs")
+text = "Warband [C]"
+
+[node name="ArsenalTab" type="Button" parent="Tabs" unique_id=1999796979]
+custom_minimum_size = Vector2(130, 32)
+layout_mode = 2
+focus_mode = 0
+toggle_mode = true
+button_group = SubResource("BG_tabs")
+text = "Arsenal [T]"
+
+[node name="Spacer" type="Control" parent="Tabs" unique_id=1105448444]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="CloseButton" type="Button" parent="Tabs" unique_id=658138994]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "Close [Esc]"
+
+[node name="CampaignScroll" type="ScrollContainer" parent="." unique_id=1061248538]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = 64.0
+offset_right = -16.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_scroll_mode = 0
+
+[node name="CampaignList" type="VBoxContainer" parent="CampaignScroll" unique_id=1536561404]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="WarbandScroll" type="ScrollContainer" parent="." unique_id=804710406]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = 64.0
+offset_right = -16.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_scroll_mode = 0
+
+[node name="Card" type="PanelContainer" parent="WarbandScroll" unique_id=1662214272]
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+size_flags_horizontal = 0
+
+[node name="Column" type="VBoxContainer" parent="WarbandScroll/Card" unique_id=413304579]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="WarbandScroll/Card/Column" unique_id=1940242656]
+layout_mode = 2
+theme_type_variation = &"TitleLabel"
+text = "WARBAND COMPOSITION"
+
+[node name="ReserveLabel" type="Label" parent="WarbandScroll/Card/Column" unique_id=1769516082]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Reserve:"
+
+[node name="Recruit" type="Button" parent="WarbandScroll/Card/Column" unique_id=618673779]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "Recruit"
+
+[node name="Sep" type="HSeparator" parent="WarbandScroll/Card/Column" unique_id=514510606]
+layout_mode = 2
+
+[node name="DeployLabel" type="Label" parent="WarbandScroll/Card/Column" unique_id=313179682]
+layout_mode = 2
+text = "Deploy:"
+
+[node name="DeploySlider" type="HSlider" parent="WarbandScroll/Card/Column" unique_id=654637471]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+min_value = 1.0
+max_value = 5.0
+value = 5.0
+
+[node name="BudgetHintLabel" type="Label" parent="WarbandScroll/Card/Column"]
+layout_mode = 2
+theme_type_variation = &"SmallLabel"
+text = "1 Reserve = 1 Goblin. Unused points automatically fill with Goblins."
+
+[node name="CompositionLabel" type="Label" parent="WarbandScroll/Card/Column"]
+layout_mode = 2
+text = "Army: 5 Goblins + 0 Tank Orcs = 5 units"
+
+[node name="TankOrcRow" type="HBoxContainer" parent="WarbandScroll/Card/Column" unique_id=1839204321]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="TankOrcLabel" type="Label" parent="WarbandScroll/Card/Column/TankOrcRow" unique_id=1839204322]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Tank Orcs: Locked (2 Trophies in Arsenal)"
+
+[node name="TankOrcMinus" type="Button" parent="WarbandScroll/Card/Column/TankOrcRow" unique_id=1839204323]
+custom_minimum_size = Vector2(36, 30)
+layout_mode = 2
+focus_mode = 0
+text = "-"
+
+[node name="TankOrcCount" type="Label" parent="WarbandScroll/Card/Column/TankOrcRow" unique_id=1839204324]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+text = "0"
+horizontal_alignment = 1
+
+[node name="TankOrcPlus" type="Button" parent="WarbandScroll/Card/Column/TankOrcRow" unique_id=1839204325]
+custom_minimum_size = Vector2(36, 30)
+layout_mode = 2
+focus_mode = 0
+text = "+"
+
+[node name="ArsenalPanel" type="PanelContainer" parent="." unique_id=1695109762]
+[node name="SapperRow" type="HBoxContainer" parent="WarbandScroll/Card/Column"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="SapperLabel" type="Label" parent="WarbandScroll/Card/Column/SapperRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Sappers: Locked (2 Trophies in Arsenal)"
+
+[node name="SapperMinus" type="Button" parent="WarbandScroll/Card/Column/SapperRow"]
+custom_minimum_size = Vector2(36, 30)
+layout_mode = 2
+focus_mode = 0
+text = "-"
+
+[node name="SapperCount" type="Label" parent="WarbandScroll/Card/Column/SapperRow"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+text = "0"
+horizontal_alignment = 1
+
+[node name="SapperPlus" type="Button" parent="WarbandScroll/Card/Column/SapperRow"]
+custom_minimum_size = Vector2(36, 30)
+layout_mode = 2
+focus_mode = 0
+text = "+"
+
+visible = false
+layout_mode = 1
+anchors_preset = 11
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -340.0
+offset_top = 64.0
+offset_right = -16.0
+offset_bottom = -20.0
+grow_horizontal = 0
+grow_vertical = 2
+
+[node name="Column" type="VBoxContainer" parent="ArsenalPanel" unique_id=692714650]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DetailKind" type="Label" parent="ArsenalPanel/Column" unique_id=2049765515]
+layout_mode = 2
+theme_type_variation = &"SmallLabel"
+text = "NODE"
+
+[node name="DetailTitle" type="Label" parent="ArsenalPanel/Column" unique_id=1355301910]
+layout_mode = 2
+theme_type_variation = &"TitleLabel"
+text = "Name"
+autowrap_mode = 3
+
+[node name="DetailMedallion" type="Control" parent="ArsenalPanel/Column" unique_id=1685545810]
+custom_minimum_size = Vector2(0, 96)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("4_medallion")
+
+[node name="Sep" type="HSeparator" parent="ArsenalPanel/Column" unique_id=1818422912]
+layout_mode = 2
+
+[node name="DetailBody" type="Label" parent="ArsenalPanel/Column" unique_id=1707286405]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"MutedLabel"
+text = "Description"
+autowrap_mode = 3
+
+[node name="DetailStatus" type="Label" parent="ArsenalPanel/Column" unique_id=872789133]
+layout_mode = 2
+theme_type_variation = &"AccentLabel"
+text = "Rank"
+autowrap_mode = 3
+
+[node name="Buy" type="Button" parent="ArsenalPanel/Column" unique_id=1502734709]
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"PrimaryButton"
+text = "Upgrade"
+
+[node name="Spacer" type="Control" parent="ArsenalPanel/Column" unique_id=214072070]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+
+[node name="Refund" type="Button" parent="ArsenalPanel/Column" unique_id=1527493577]
+layout_mode = 2
+focus_mode = 0
+text = "Reset Scrap Upgrades"

@@ -3,6 +3,7 @@ extends Node2D
 
 const Flow = preload("res://FlowField.gd")
 const Region = preload("res://TerrainRegion.gd")
+const CollisionOverlay = preload("res://NavigationDebugOverlay.gd")
 
 @export var map_size := Vector2i(1152, 648):
 	set(value):
@@ -14,34 +15,38 @@ const Region = preload("res://TerrainRegion.gd")
 	set(value):
 		show_flow_arrows = value
 		_schedule_debug()
+@export_group("Navigation Debug")
+@export var show_collision_edges := false:
+	set(value):
+		show_collision_edges = value
+		_update_collision_overlay()
 
 var debug_blocked := false
 var refresh_pending := false
 var _editor_clock := 0.0
 var _editor_signature := 0
-var _fillet_signature := 0
-var _fillet_cache: Array = []
+var _navigation_geometry
+var _collision_overlay: Node2D
 
 func _ready() -> void:
 	_schedule_debug()
+	_update_collision_overlay()
 	queue_redraw()
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, Vector2(map_size)), Color("#687361"))
 	_draw_landforms()
-	# Paint road shadows together so junctions have no lines through them.
-	var roads := regions("Roads")
-	for road in roads:
+	# Draw shadows for all road contours before their fills. Road intersections
+	# are the union of the authored road regions; no synthetic wedge patches are
+	# added, because their hidden straight closure edges could become collision
+	# edges that do not read correctly at runtime.
+	for road in regions("Roads"):
 		var shadow := PackedVector2Array()
 		for p in road.points:
 			shadow.append(p + Vector2(0, 3))
 		draw_colored_polygon(shadow, Color(0.12, 0.15, 0.10, 0.32))
-	for road in roads:
-		if road.get("fillet", false):
-			draw_colored_polygon(road.points, Color("#b5a17b"))
 
 func _draw_landforms() -> void:
-	# Continuous, quiet terrain bands keep the routes easy to read.
 	var levels := [0.20, 0.43, 0.70, 0.91]
 	var shades := [Color("#6b7563"), Color("#66715f"), Color("#6a7462"), Color("#65705e")]
 	for band in range(levels.size()):
@@ -66,80 +71,26 @@ func regions(group: String) -> Array:
 			for p in child.polygon:
 				points.append(to_layout * p)
 			result.append({"points": points, "cost": 1 if child.kind == Region.Kind.MAIN_ROAD else 4})
-	if group == "Roads" and result.size() > 1:
-		var signature := hash(result)
-		if signature != _fillet_signature:
-			_fillet_signature = signature
-			_fillet_cache = _road_fillets(result)
-		result.append_array(_fillet_cache)
 	return result
 
-func _road_fillets(roads: Array) -> Array:
-	var patches: Array = []
-	var buckets: Dictionary = {}
-	var edges: Array = []
-	var used: Array[Vector2] = []
-	const BUCKET := 32.0
-	for r in range(roads.size()):
-		var points: PackedVector2Array = roads[r].points
-		for i in range(points.size()):
-			var a := points[i]
-			var b := points[(i + 1) % points.size()]
-			var lo := a.min(b) / BUCKET
-			var hi := a.max(b) / BUCKET
-			var candidates: Dictionary = {}
-			for y in range(floori(lo.y), floori(hi.y) + 1):
-				for x in range(floori(lo.x), floori(hi.x) + 1):
-					for id in buckets.get(Vector2i(x, y), []):
-						candidates[id] = true
-			for id in candidates:
-				var edge: Array = edges[id]
-				var other: int = edge[2]
-				if other == r:
-					continue
-				var hit = Geometry2D.segment_intersects_segment(a, b, edge[0], edge[1])
-				if hit == null:
-					continue
-				var p: Vector2 = hit
-				var d1 := (b - a).normalized()
-				var d2: Vector2 = (Vector2(edge[1]) - Vector2(edge[0])).normalized()
-				if absf(d1.cross(d2)) < 0.15:
-					continue
-				var other_points: PackedVector2Array = roads[other].points
-				if Geometry2D.is_point_in_polygon(p + d1 * 2, other_points):
-					d1 = -d1
-				if Geometry2D.is_point_in_polygon(p + d2 * 2, points):
-					d2 = -d2
-				var q1 := p + d1 * 32
-				var q2 := p + d2 * 32
-				var mid := (q1 + q2) * 0.5
-				var covered := false
-				for road in roads:
-					if Geometry2D.is_point_in_polygon(mid, road.points):
-						covered = true
-						break
-				for prior in used:
-					if p.distance_squared_to(prior) < 25:
-						covered = true
-						break
-				if covered:
-					continue
-				var patch := PackedVector2Array([p, q1])
-				for step in range(1, 9):
-					var t := float(step) / 8.0
-					patch.append(q1 * (1 - t) * (1 - t) + p * 2 * (1 - t) * t + q2 * t * t)
-				if not Geometry2D.triangulate_polygon(patch).is_empty():
-					patches.append({"points": patch, "cost": mini(int(roads[r].cost), int(roads[other].cost)), "fillet": true})
-					used.append(p)
-			var edge_id := edges.size()
-			edges.append([a, b, r])
-			for y in range(floori(lo.y), floori(hi.y) + 1):
-				for x in range(floori(lo.x), floori(hi.x) + 1):
-					var key := Vector2i(x, y)
-					if not buckets.has(key):
-						buckets[key] = []
-					buckets[key].append(edge_id)
-	return patches
+func set_navigation_geometry(geometry) -> void:
+	_navigation_geometry = geometry
+	_update_collision_overlay()
+
+func _update_collision_overlay() -> void:
+	if not is_inside_tree():
+		return
+	if not show_collision_edges:
+		if is_instance_valid(_collision_overlay):
+			_collision_overlay.queue_free()
+		_collision_overlay = null
+		return
+	if not is_instance_valid(_collision_overlay):
+		_collision_overlay = CollisionOverlay.new()
+		_collision_overlay.name = "NavigationCollisionOverlay"
+		_collision_overlay.z_index = 30
+		add_child(_collision_overlay)
+	_collision_overlay.call("set_geometry", _navigation_geometry)
 
 func spawn_position() -> Vector2:
 	return (get_node("Spawn") as Node2D).position

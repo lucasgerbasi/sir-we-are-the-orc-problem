@@ -3,6 +3,7 @@ extends Node2D
 enum RaidPhase { READY, ACTIVE, VICTORY, DEFEAT }
 
 const Progress = preload("res://Progression.gd")
+const Abilities = preload("res://Abilities.gd")
 const Nav = preload("res://NavigationField.gd")
 const SwarmType = preload("res://Swarm.gd")
 const HudType = preload("res://HUD.gd")
@@ -11,38 +12,54 @@ const DefenseType = preload("res://Defenses.gd")
 const ScrapType = preload("res://Scrap.gd")
 const BloodType = preload("res://BloodStains.gd")
 const CampType = preload("res://WarCamp.gd")
-const Entrance = preload("res://CampEntrance.gd")
 const CameraType = preload("res://CameraRig.gd")
+const KingdomDirectorScript = preload("res://KingdomDirector.gd")
+const HumanArmyScript = preload("res://HumanArmy.gd")
+const HumanUnits = preload("res://HumanUnits.gd")
 
 @export var save_progress := true
 @export var start_level := -1
 
 var progress := Progress.new()
 var phase := RaidPhase.READY
-var gate_hp := 10
+var gate_hp := 10.0
 var raid_gate_max_hp := 10
 var raid_earned := 0
+var raid_fallen := 0
+var raid_elapsed := 0.0
+var raid_deployed := 0
+var raid_abilities_used := 0
 var stress_target := 0
 var result_reason := ""
 var hud_clock := 0.0
 var fps := 0.0
-var camp: CampType
+var kingdom
+var kingdom_result_summary := ""
+var kingdom_status_label := "EARNED FROM KILLS"
+var kingdom_status_time := 0.0
 
 @onready var navigation: Nav = $NavigationField
 @onready var gate: GateType = $Gate
 @onready var blockage: Node2D = $Blockage
 @onready var defenses: DefenseType = $Defenses
 @onready var swarm: SwarmType = $Swarm
+@onready var human_army: HumanArmyScript = $HumanArmy
 @onready var loot: ScrapType = $Scrap
 @onready var hud: HudType = $Interface/HUD
+@onready var camp: CampType = $Interface/WarCamp
 @onready var blood: BloodType = $BloodStains
 @onready var camera: CameraType = $CameraRig
+@onready var entrance: Node2D = $CampEntrance
 
 func _enter_tree() -> void:
 	progress.load_state(save_progress)
+	# Runtime ProjectSettings carry the cheat across campaign scene reloads,
+	# without writing the toggle into the player's project or save file.
+	if bool(ProjectSettings.get_setting("debug/runtime_infinite_resources", false)):
+		progress.set_debug_infinite_resources(true)
 	if start_level >= 0:
 		progress.level = clampi(start_level, 0, Progress.MAPS.size() - 1)
-		progress.unlocked_level = progress.level
+		progress.unlocked_level = maxi(progress.unlocked_level, progress.level)
 	var map := (load(Progress.MAPS[progress.level]) as PackedScene).instantiate()
 	map.name = "Map"
 	add_child(map)
@@ -50,21 +67,32 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#10140f"))
-	var entrance := Entrance.new()
+	kingdom = KingdomDirectorScript.new()
+	kingdom.name = "KingdomDirector"
+	add_child(kingdom)
+	kingdom.favor_changed.connect(_on_kingdom_favor_changed)
+	kingdom.dispatch_committed.connect(_on_kingdom_dispatch_committed)
+	swarm.kingdom_units_killed.connect(kingdom.award_kills)
+	human_army.configure(navigation, swarm, defenses)
+	human_army.fallen.connect(blood.add_stains)
+	swarm.human_army = human_army
 	entrance.position = navigation.spawn_position - Vector2(65, 0)
-	$Map.add_child(entrance)
 	Engine.physics_ticks_per_second = 30
 	Engine.max_physics_steps_per_frame = 2
 	swarm.gate_hits.connect(_on_gate_hits)
 	swarm.fallen.connect(_on_fallen)
 	swarm.exhausted.connect(_on_exhausted)
+	swarm.warboss_ended.connect(_on_warboss_ended)
 	defenses.defender_fallen.connect(_on_defender_fallen)
+	defenses.defenders_damaged.connect(_on_defenders_damaged)
 	loot.collected.connect(_on_collected)
 	hud.setup(progress)
-	hud.tree_requested.connect(_open_camp)
+	hud.camp_requested.connect(_open_camp)
 	hud.start_requested.connect(_start_raid)
-	hud.travel_requested.connect(_travel)
+	hud.ability_requested.connect(_on_ability_requested)
 	hud.set_markers(navigation.spawn_position, navigation.gate_position)
+	hud.world_mouse_getter = func() -> Vector2: return get_global_mouse_position()
+	hud.target_validator = _validate_ability_target
 	gate.position = navigation.gate_position
 	gate.set_span(navigation.gate_half_width)
 	var posts := get_node_or_null("Map/DefensePosts")
@@ -72,42 +100,64 @@ func _ready() -> void:
 		defenses.configure(posts.get_children())
 	blockage.visible = navigation.blocked
 	camera.setup(navigation.map_size, navigation.spawn_position)
-	camp = CampType.new()
 	camp.progress = progress
 	camp.visible = false
-	$Interface.add_child(camp)
 	camp.close_requested.connect(_close_camp)
 	camp.changed.connect(_refresh_hud)
+	camp.deploy_requested.connect(_travel)
 	_prepare_raid()
 
-func _selected_reserve() -> int:
-	return stress_target if stress_target > 0 else progress.selected_count()
+func _selected_unit_count() -> int:
+	return stress_target if stress_target > 0 else progress.selected_unit_count()
 
 func _prepare_raid() -> void:
 	swarm.clear_swarm()
+	human_army.stop_raid()
 	defenses.stop_raid()
 	loot.clear_drops()
 	blood.clear_stains()
 	raid_gate_max_hp = stress_target if stress_target > 0 else Progress.GATE_HP[progress.level]
-	gate_hp = raid_gate_max_hp
-	gate.set_health(gate_hp, raid_gate_max_hp)
+	gate_hp = float(raid_gate_max_hp)
+	gate.set_health(gate_hp, float(raid_gate_max_hp))
 	raid_earned = 0
+	raid_fallen = 0
+	raid_elapsed = 0.0
+	raid_deployed = _selected_unit_count()
+	raid_abilities_used = 0
 	phase = RaidPhase.READY
 	result_reason = ""
+	kingdom_result_summary = ""
+	kingdom_status_label = "EARNED FROM KILLS"
+	kingdom_status_time = 0.0
+	if hud != null:
+		hud.set_kingdom_raid_summary(kingdom_result_summary)
 	_refresh_hud()
 
 func _start_raid() -> void:
 	if phase == RaidPhase.ACTIVE or (camp != null and camp.visible):
 		return
 	_prepare_raid()
+	raid_deployed = _selected_unit_count()
 	phase = RaidPhase.ACTIVE
+	kingdom.start_raid()
 	loot.start_raid()
-	defenses.start_raid(progress.tower_range_multiplier())
-	swarm.start_raid(_selected_reserve(), progress.speed_multiplier(), progress.extra_health(), progress.runner_share, progress.shield_share, progress.gate_bonus(), progress.runner_speed(), progress.runner_health_bonus(), progress.shield_health(), progress.shield_speed())
+	defenses.start_raid(1.0)
+	var composition: Dictionary = {}
+	if stress_target <= 0:
+		composition = progress.selected_composition()
+	swarm.start_raid(raid_deployed, 1.0, 0, 0, composition)
+	human_army.start_raid(navigation.gate_position, defenses.barrack_spawn_points_world())
 	camera.start_follow()
 	_refresh_hud()
 
 func _finish_raid(won: bool, reason: String) -> void:
+	var kingdom_stats: Dictionary = kingdom.finish_raid() if kingdom != null else {}
+	human_army.stop_raid()
+	if not kingdom_stats.is_empty():
+		var dispatch_total := 0
+		for dispatched_count in kingdom_stats.get("troops_dispatched", {}).values():
+			dispatch_total += int(dispatched_count)
+		kingdom_result_summary = "ROYAL FAVOR: +%d from kills  ·  %d spent  ·  %d remaining  ·  %d reinforcements" % [roundi(float(kingdom_stats.get("generated", 0.0))), roundi(float(kingdom_stats.get("spent", 0.0))), roundi(float(kingdom_stats.get("remaining", 0.0))), dispatch_total]
 	phase = RaidPhase.VICTORY if won else RaidPhase.DEFEAT
 	camera.stop_follow()
 	camera.show_overview()
@@ -119,30 +169,139 @@ func _finish_raid(won: bool, reason: String) -> void:
 		var bonus := roundi(raid_earned * (progress.reward_multiplier() - 1.0))
 		_credit_scrap(bonus)
 		if won:
-			progress.record_victory()
+			var victory_scrap := progress.victory_scrap_bonus()
+			if victory_scrap > 0:
+				_credit_scrap(victory_scrap)
+			var extra_reserve := progress.victory_reserve_bonus()
+			if extra_reserve > 0:
+				progress.reserve = mini(Progress.MAX_RESERVE, progress.reserve + extra_reserve)
+			var stats := {"time": raid_elapsed, "deployed": raid_deployed, "fallen": raid_fallen, "abilities_used": raid_abilities_used}
+			var reward := progress.record_victory(progress.level, stats)
+			var trophy_gain := int(reward.get("trophies", 0))
+			if trophy_gain > 0:
+				result_reason += "   ·   +%d Trophies" % trophy_gain
+			var new_medals: Array = reward.get("medals", [])
+			if not new_medals.is_empty():
+				var names := PackedStringArray()
+				for medal in new_medals:
+					names.append(str(medal))
+				result_reason += "   ·   Medal: %s" % ", ".join(names)
 		progress.save_state()
 	_refresh_hud()
 
-func _on_gate_hits(damage: int, units: int) -> void:
+func _on_kingdom_favor_changed(current: float, maximum: float, source_label: String) -> void:
+	kingdom_status_label = source_label
+	kingdom_status_time = 0.0
+	if is_instance_valid(hud):
+		hud.set_royal_favor(current, maximum, source_label)
+
+func _on_kingdom_dispatch_committed(action_id: String, unit_type: int, amount: int, _favor_remaining: float) -> void:
+	var troop_name := "LEVIES" if unit_type == HumanUnits.LEVY else "MEN-AT-ARMS"
+	kingdom_status_label = "DISPATCHED %d %s" % [amount, troop_name]
+	kingdom_status_time = 2.5
+	if is_instance_valid(hud):
+		hud.set_royal_favor(kingdom.favor, kingdom.max_favor, kingdom_status_label)
+
+func _attempt_kingdom_dispatch(plan: Dictionary) -> void:
+	var action_id := str(plan.get("action_id", ""))
+	var unit_type := int(plan.get("unit_type", -1))
+	var amount := int(plan.get("amount", 0))
+	if amount <= 0 or not kingdom.is_action_ready(action_id):
+		return
+	var spawned := human_army.dispatch_troops(unit_type, amount, navigation.gate_position)
+	if spawned != amount:
+		return
+	if not kingdom.confirm_dispatch(action_id, unit_type, spawned):
+		human_army.rollback_last_dispatch(spawned)
+
+func _on_gate_hits(damage: float, units: int) -> void:
 	if phase != RaidPhase.ACTIVE:
 		return
-	loot.drop_gate(units)
+	loot.drop_gate(maxi(1, ceili(damage)))
 	blood.add_gate(navigation.gate_position, units)
-	gate_hp = maxi(0, gate_hp - damage)
-	gate.set_health(gate_hp, raid_gate_max_hp)
-	if gate_hp == 0:
-		_finish_raid(true, "The gate has fallen!")
+	gate_hp = maxf(0.0, gate_hp - damage)
+	gate.set_health(gate_hp, float(raid_gate_max_hp))
+	if gate_hp <= 0.0:
+		_finish_raid(true, "SMASHED DA GATE!!")
 	else:
 		_refresh_hud()
 
 func _on_fallen(points: PackedVector2Array) -> void:
 	if phase == RaidPhase.ACTIVE:
+		raid_fallen += points.size()
 		loot.drop_positions(points)
 		blood.add_stains(points)
 
 func _on_defender_fallen(points: PackedVector2Array) -> void:
 	if phase == RaidPhase.ACTIVE:
 		blood.add_stains(points)
+
+func _on_defenders_damaged(amount: float, where: Vector2) -> void:
+	if phase == RaidPhase.ACTIVE:
+		loot.drop_burst(where, ceili(amount * 0.5 * progress.defender_scrap_multiplier()))
+
+func _on_warboss_ended(fell: bool) -> void:
+	if fell and phase == RaidPhase.ACTIVE:
+		blood.add_stains(PackedVector2Array([swarm.warboss_pos]))
+	_refresh_hud()
+
+func _on_ability_requested(_index: int) -> void:
+	if phase != RaidPhase.ACTIVE:
+		return
+
+func _validate_ability_target(id: String, world_pos: Vector2) -> String:
+	if id == Abilities.WARBOSS and swarm.count_in_radius(world_pos, Abilities.WARBOSS_RADIUS) == 0:
+		return "Warboss must be summoned near your goblins!"
+	return ""
+
+func _cast_ability(index: int, point: Vector2) -> bool:
+	if phase != RaidPhase.ACTIVE or hud == null or hud.ability_bar == null:
+		return false
+	var bar := hud.ability_bar
+	if not bar.can_cast(index):
+		return false
+	var id: String = bar.slots[index]
+	var def: Dictionary = Abilities.get_def(id)
+	if def.is_empty():
+		return false
+	var target := point.clamp(Vector2(8, 8), Vector2(navigation.map_size) - Vector2(8, 8))
+	if id == Abilities.WARBOSS:
+		if not navigation.geometry.safe(target, 10.0):
+			target = navigation.relocate(target)
+	elif id != Abilities.ROCK_LOBBER:
+		if not navigation._safe(target, 6.0):
+			target = navigation.relocate(target)
+	if not _validate_ability_target(id, target).is_empty():
+		return false
+	match id:
+		Abilities.BANNER:
+			swarm.place_banner(target, float(def.duration) + progress.banner_duration_bonus(), Abilities.BANNER_RADIUS * progress.banner_radius_multiplier())
+		Abilities.ROCK_LOBBER:
+			defenses.rock_impact(target, Abilities.ROCK_RADIUS, Abilities.ROCK_DAMAGE, Abilities.ROCK_STUN)
+		Abilities.WARBOSS:
+			swarm.summon_warboss(target, float(def.duration) + progress.warboss_duration_bonus(), Abilities.WARBOSS_RADIUS)
+		Abilities.CALL_HORDE:
+			swarm.reinforce(Abilities.CALL_HORDE_AMOUNT + progress.call_horde_bonus(), target)
+		_:
+			return false
+	bar.cast(index)
+	raid_abilities_used += 1
+	_refresh_hud()
+	return true
+
+func _unhandled_input(event: InputEvent) -> void:
+	if phase != RaidPhase.ACTIVE or hud == null or hud.ability_bar == null:
+		return
+	if hud.ability_bar.armed < 0:
+		return
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			var local_ev := make_input_local(event) as InputEventMouseButton
+			_cast_ability(hud.ability_bar.armed, local_ev.position)
+			get_viewport().set_input_as_handled()
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			hud.ability_bar.cancel()
+			get_viewport().set_input_as_handled()
 
 func _on_collected(amount: int) -> void:
 	if phase == RaidPhase.ACTIVE:
@@ -151,18 +310,20 @@ func _on_collected(amount: int) -> void:
 
 func _credit_scrap(amount: int) -> void:
 	raid_earned += amount
-	if stress_target == 0:
+	if stress_target == 0 and not progress.debug_infinite_resources:
 		progress.bank += amount
 
 func _on_exhausted() -> void:
 	if phase == RaidPhase.ACTIVE:
 		_finish_raid(false, "The gate still stands.")
 
-func _open_camp() -> void:
+func _open_camp(tab: String = "campaign") -> void:
 	if phase == RaidPhase.ACTIVE or stress_target != 0:
 		return
+	hud.close_loadout_picker()
 	hud.visible = false
 	camp.show()
+	camp.set_tab(tab)
 	camera.controls_enabled = false
 	camp.refresh()
 
@@ -176,6 +337,8 @@ func _travel(level: int) -> void:
 	if phase == RaidPhase.ACTIVE or level < 0 or level > progress.unlocked_level:
 		return
 	progress.select_level(level)
+	if camp != null:
+		camp.hide()
 	get_tree().call_deferred("reload_current_scene")
 
 func _toggle_blockage() -> void:
@@ -183,22 +346,96 @@ func _toggle_blockage() -> void:
 	blockage.visible = navigation.blocked
 	if navigation.blocked:
 		swarm.relocate_after_blockage()
+	human_army.rebuild_flow_field()
+	_refresh_hud()
+
+func _toggle_debug_infinite_resources() -> void:
+	progress.set_debug_infinite_resources(not progress.debug_infinite_resources)
+	ProjectSettings.set_setting("debug/runtime_infinite_resources", progress.debug_infinite_resources)
+	print("[DEBUG] Infinite resources: %s" % ("ON" if progress.debug_infinite_resources else "OFF"))
+	if camp != null and camp.visible:
+		camp.refresh()
+	_refresh_hud()
+
+func _debug_unlock_everything() -> void:
+	progress.unlock_everything()
+	print("[DEBUG] All progression, abilities, specialists and campaign maps unlocked.")
+	if camp != null and camp.visible:
+		camp.refresh()
 	_refresh_hud()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if camp != null and camp.visible:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-			_close_camp()
-		return
 	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	# Developer cheats are available from the campaign hub and during raids.
+	match event.keycode:
+		KEY_F6:
+			_toggle_debug_infinite_resources()
+			get_viewport().set_input_as_handled()
+			return
+		KEY_F7:
+			_debug_unlock_everything()
+			get_viewport().set_input_as_handled()
+			return
+	if camp != null and camp.visible:
+		if event is InputEventKey and event.pressed and not event.echo:
+			match event.keycode:
+				KEY_ESCAPE:
+					_close_camp()
+				KEY_L:
+					camp.set_tab("campaign")
+				KEY_C:
+					camp.set_tab("warband")
+				KEY_T:
+					camp.set_tab("arsenal")
+		return
+	if phase == RaidPhase.ACTIVE:
+		match event.keycode:
+			KEY_D:
+				swarm.detonate_sappers()
+			KEY_1:
+				hud.trigger_ability(0)
+			KEY_2:
+				hud.trigger_ability(1)
+			KEY_3:
+				hud.trigger_ability(2)
+			KEY_ESCAPE:
+				if hud.ability_bar != null:
+					hud.ability_bar.cancel()
+		return
+	if event.shift_pressed:
+		match event.keycode:
+			KEY_0:
+				stress_target = 0
+				_prepare_raid()
+			KEY_1:
+				stress_target = 240
+				_prepare_raid()
+			KEY_2:
+				stress_target = 1000
+				_prepare_raid()
+			KEY_3:
+				stress_target = 4000
+				_prepare_raid()
 		return
 	match event.keycode:
 		KEY_SPACE:
 			_start_raid()
-		KEY_T:
-			_open_camp()
+		KEY_L:
+			_open_camp("campaign")
 		KEY_C:
-			hud.toggle_army()
+			_open_camp("warband")
+		KEY_T:
+			_open_camp("arsenal")
+		KEY_1:
+			if phase == RaidPhase.READY and stress_target == 0:
+				hud.trigger_ability(0)
+		KEY_2:
+			if phase == RaidPhase.READY and stress_target == 0:
+				hud.trigger_ability(1)
+		KEY_3:
+			if phase == RaidPhase.READY and stress_target == 0:
+				hud.trigger_ability(2)
 		KEY_U:
 			if phase != RaidPhase.ACTIVE and stress_target == 0:
 				progress.buy_reserve()
@@ -210,24 +447,31 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			navigation.set_debug_visible(not navigation.layout.show_flow_arrows)
 		KEY_B:
 			_toggle_blockage()
-		KEY_0, KEY_1, KEY_2, KEY_3:
-			if phase != RaidPhase.ACTIVE:
-				match event.keycode:
-					KEY_0:
-						stress_target = 0
-					KEY_1:
-						stress_target = 240
-					KEY_2:
-						stress_target = 1000
-					KEY_3:
-						stress_target = 4000
-				_prepare_raid()
 
 func _refresh_hud() -> void:
 	if is_instance_valid(hud):
-		hud.update_display(phase, gate_hp, raid_gate_max_hp, swarm.count, raid_earned, stress_target > 0, fps, swarm.sim_ms, result_reason, navigation.blocked)
+		hud.update_display(phase, roundi(gate_hp), raid_gate_max_hp, swarm.count, raid_fallen, raid_earned, stress_target > 0, fps, swarm.sim_ms, result_reason, navigation.blocked, swarm.sapper_count)
+		hud.set_royal_favor(kingdom.favor, kingdom.max_favor, kingdom_status_label)
+		hud.set_kingdom_raid_summary(kingdom_result_summary)
+		hud.set_banner(swarm.banner_pos, swarm.banner_time, swarm.banner_radius, swarm.banner_duration)
+		hud.set_warboss(swarm.warboss_active, swarm.warboss_pos, swarm.warboss_hp, swarm.warboss_max_hp, swarm.warboss_time, swarm.warboss_duration, swarm.warboss_radius)
 
 func _process(delta: float) -> void:
+	if phase == RaidPhase.ACTIVE:
+		raid_elapsed += delta
+		if kingdom_status_time > 0.0:
+			kingdom_status_time = maxf(0.0, kingdom_status_time - delta)
+			if kingdom_status_time <= 0.0:
+				kingdom_status_label = "EARNED FROM KILLS"
+		var dispatch_plan: Dictionary = kingdom.evaluate_dispatch(
+			human_army.count_unit_type(HumanUnits.LEVY),
+			human_army.count_unit_type(HumanUnits.MEN_AT_ARMS),
+			human_army.active_count(),
+			swarm.count,
+			delta
+		)
+		if not dispatch_plan.is_empty():
+			_attempt_kingdom_dispatch(dispatch_plan)
 	if phase == RaidPhase.ACTIVE and swarm.count > 0:
 		var center := Vector2.ZERO
 		var samples := 0

@@ -25,6 +25,8 @@ func _update_region() -> void:
 		polygon = PackedVector2Array()
 		if is_instance_valid(shadow):
 			shadow.hide()
+		if is_instance_valid(wall_cap):
+			wall_cap.hide()
 		return
 	var curve := Curve2D.new()
 	curve.bake_interval = 4.0

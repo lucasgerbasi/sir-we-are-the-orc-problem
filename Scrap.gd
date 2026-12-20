@@ -1,11 +1,12 @@
 extends MultiMeshInstance2D
 
-const Nav = preload("res://NavigationField.gd")
 const SwarmType = preload("res://Swarm.gd")
 const CAPACITY := 4000
+const VISUAL_CAP := 400
 const HASH_SIZE := 48.0
 const MAGNET_RADIUS := 38.0
 const PICKUP_RADIUS := 8.0
+const CELL_SAMPLE_LIMIT := 6
 
 signal collected(amount: int)
 @onready var swarm: SwarmType = $"../Swarm"
@@ -19,6 +20,7 @@ var links := PackedInt32Array()
 var buffer := PackedFloat32Array()
 var rng := RandomNumberGenerator.new()
 var count := 0
+var overflow := 0
 var running := false
 
 func _ready() -> void:
@@ -61,6 +63,7 @@ func start_raid() -> void:
 func clear_drops() -> void:
 	running = false
 	count = 0
+	overflow = 0
 	multimesh.visible_instance_count = 0
 
 func drop_positions(points: PackedVector2Array) -> void:
@@ -71,15 +74,20 @@ func drop_gate(amount: int) -> void:
 	for i in range(amount):
 		_add_drop(swarm.navigation.gate_position + Vector2(rng.randf_range(-23, -12), rng.randf_range(-swarm.navigation.gate_half_width + 5, swarm.navigation.gate_half_width - 5)))
 
+func drop_burst(center: Vector2, amount: int) -> void:
+	for i in range(amount):
+		_add_drop(center + Vector2(rng.randf_range(-12, 12), rng.randf_range(-12, 12)))
+
 func _add_drop(p: Vector2) -> void:
-	if count >= CAPACITY:
+	if count >= VISUAL_CAP or count >= CAPACITY:
+		overflow += 1
 		return
 	positions[count] = p
 	velocities[count] = Vector2.RIGHT.rotated(rng.randf_range(0, TAU)) * rng.randf_range(35, 90)
 	count += 1
 
 func collect_all() -> int:
-	var amount := count
+	var amount := count + overflow
 	clear_drops()
 	return amount
 
@@ -89,49 +97,81 @@ func _remove_at(i: int) -> void:
 	velocities[i] = velocities[count]
 
 func _physics_process(delta: float) -> void:
-	if not running or count == 0:
+	if not running:
 		return
-	heads.fill(-1)
-	for a in range(swarm.count):
-		var p := swarm.positions[a]
-		var x := clampi(int(p.x / HASH_SIZE), 0, hash_cols - 1)
-		var y := clampi(int(p.y / HASH_SIZE), 0, hash_rows - 1)
-		var h := y * hash_cols + x
-		links[a] = heads[h]
-		heads[h] = a
-
-	var picked := 0
-	var i := 0
-	while i < count:
-		var p := positions[i]
-		var nearest := Vector2.ZERO
-		var best := MAGNET_RADIUS * MAGNET_RADIUS
-		var found := false
-		var hx := clampi(int(p.x / HASH_SIZE), 0, hash_cols - 1)
-		var hy := clampi(int(p.y / HASH_SIZE), 0, hash_rows - 1)
-		for y in range(maxi(0, hy - 1), mini(hash_rows, hy + 2)):
-			for x in range(maxi(0, hx - 1), mini(hash_cols, hx + 2)):
-				var a := heads[y * hash_cols + x]
-				while a >= 0:
-					var q := swarm.positions[a]
+	var picked := overflow
+	overflow = 0
+	if count > 0:
+		var mag_sq := MAGNET_RADIUS * MAGNET_RADIUS
+		var pick_sq := PICKUP_RADIUS * PICKUP_RADIUS
+		if swarm.count > 0:
+			heads.fill(-1)
+			var hc := hash_cols
+			var hr := hash_rows
+			var inv := 1.0 / HASH_SIZE
+			for a in range(swarm.count):
+				var sp := swarm.positions[a]
+				var h := clampi(int(sp.y * inv), 0, hr - 1) * hc + clampi(int(sp.x * inv), 0, hc - 1)
+				links[a] = heads[h]
+				heads[h] = a
+		var i := 0
+		var inv_h := 1.0 / HASH_SIZE
+		while i < count:
+			var p := positions[i]
+			var nearest := Vector2.ZERO
+			var best := mag_sq
+			var found := false
+			if swarm.count > 0:
+				var hx := clampi(int(p.x * inv_h), 0, hash_cols - 1)
+				var hy := clampi(int(p.y * inv_h), 0, hash_rows - 1)
+				# Check center cell first with a tight per-cell cap.
+				var center_a := heads[hy * hash_cols + hx]
+				var seen := 0
+				while center_a >= 0 and seen < CELL_SAMPLE_LIMIT:
+					var q := swarm.positions[center_a]
 					var d := p.distance_squared_to(q)
 					if d < best:
 						best = d
 						nearest = q
 						found = true
-					a = links[a]
-		if found:
-			if best <= PICKUP_RADIUS * PICKUP_RADIUS:
-				picked += 1
-				_remove_at(i)
-				continue
-			positions[i] = p.move_toward(nearest, 320.0 * delta)
-			velocities[i] = Vector2.ZERO
-		else:
-			positions[i] = p + velocities[i] * delta
-			velocities[i] = velocities[i].move_toward(Vector2.ZERO, 180.0 * delta)
-		i += 1
-	_upload()
+						if best <= pick_sq:
+							break
+					center_a = links[center_a]
+					seen += 1
+				if not found:
+					for y in range(maxi(0, hy - 1), mini(hash_rows, hy + 2)):
+						for x in range(maxi(0, hx - 1), mini(hash_cols, hx + 2)):
+							if x == hx and y == hy:
+								continue
+							var a := heads[y * hash_cols + x]
+							var s := 0
+							while a >= 0 and s < CELL_SAMPLE_LIMIT:
+								var q := swarm.positions[a]
+								var d := p.distance_squared_to(q)
+								if d < best:
+									best = d
+									nearest = q
+									found = true
+									if best <= pick_sq:
+										break
+								a = links[a]
+								s += 1
+							if best <= pick_sq:
+								break
+						if best <= pick_sq:
+							break
+			if found:
+				if best <= pick_sq:
+					picked += 1
+					_remove_at(i)
+					continue
+				positions[i] = p.move_toward(nearest, 320.0 * delta)
+				velocities[i] = Vector2.ZERO
+			else:
+				positions[i] = p + velocities[i] * delta
+				velocities[i] = velocities[i].move_toward(Vector2.ZERO, 180.0 * delta)
+			i += 1
+		_upload()
 	if picked > 0:
 		collected.emit(picked)
 
@@ -141,5 +181,3 @@ func _upload() -> void:
 		buffer[i * 8 + 7] = positions[i].y
 	multimesh.buffer = buffer
 	multimesh.visible_instance_count = count
-
-

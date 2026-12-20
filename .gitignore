@@ -1,3 +1,28 @@
 # Godot 4+ specific ignores
 .godot/
-/android/
+
+# Godot 3 specific ignores (if applicable)
+.import/
+
+# Imported translations
+*.translation
+
+# Mono/C# specific (if you are using C#)
+.mono/
+[Bb]in/
+[Oo]bj/
+*.csproj
+*.sln
+
+# Exported binaries
+*.apk
+*.aab
+*.exe
+*.pck
+*.wasm
+*.zip
+*.html
+
+# OS-specific temporary files
+.DS_Store
+Thumbs.db

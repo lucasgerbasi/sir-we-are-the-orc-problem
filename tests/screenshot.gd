@@ -24,25 +24,42 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	main.progress.bank = 64
-	main.progress._set_rank("quick_feet", 1)
-	main.progress._set_rank("loose_stride", 2)
-	main.progress._set_rank("tough_hide", 1)
-	main.progress._set_rank("runner_breeding", 1)
+	main.progress.trophies = 4
+	main.progress.cleared.append(0)
+	main.progress.cleared.append(1)
+	main.progress.medals.append("outpost_swift")
+	main.progress._set_rank("muster", 1)
+	main.progress._set_rank("packed_camps", 2)
+	main.progress._set_rank("cunning", 1)
+	main.progress._set_rank("tall_banner", 1)
 	main._refresh_hud()
 	await _snap("orc_hud_closed.png")
-	main.hud.toggle_army()
-	await _snap("orc_hud_army.png")
-	main.hud.toggle_army()
-	main._open_camp()
+	main._open_camp("campaign")
+	await _snap("orc_hub_campaign.png")
+	main.camp.set_tab("warband")
+	await _snap("orc_hub_warband.png")
+	main.camp.set_tab("arsenal")
 	await _snap("orc_tree_citadel.png")
-	main.camp.selected = "strong_jaws"
+	main.camp.selected = "gold_nose"
 	main.camp.refresh()
 	await _snap("orc_tree_selected.png")
+	main.camp.selected = "warboss"
+	main.camp.refresh()
+	await _snap("orc_tree_trophy.png")
 	main._close_camp()
 	main.progress.reserve = 160
 	main.progress.deploy_count = -1
 	main._refresh_hud()
 	main._start_raid()
+	for frame in range(12):
+		await process_frame
+	main.hud.trigger_ability(0)
+	await _snap("orc_raid_armed.png")
+	var cast_point: Vector2 = main.navigation.spawn_position + Vector2(70, -30)
+	if not main.navigation._safe(cast_point, 6.0):
+		cast_point = main.navigation.relocate(cast_point)
+	main._cast_ability(0, cast_point)
+	await _snap("orc_raid_hud.png")
 	for frame in range(260):
 		await process_frame
 	await _snap("orc_raid_defenses.png")

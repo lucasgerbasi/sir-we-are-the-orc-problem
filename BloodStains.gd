@@ -4,6 +4,7 @@ const CAPACITY := 4000
 var count := 0
 var buffer := PackedFloat32Array()
 var rng := RandomNumberGenerator.new()
+var dirty := false
 
 func _ready() -> void:
 	rng.seed = 3107
@@ -32,6 +33,7 @@ func _ready() -> void:
 
 func clear_stains() -> void:
 	count = 0
+	dirty = false
 	multimesh.visible_instance_count = 0
 
 func add_stains(points: PackedVector2Array) -> void:
@@ -50,8 +52,7 @@ func add_stains(points: PackedVector2Array) -> void:
 		buffer[i + 5] = c
 		buffer[i + 7] = p.y
 		count += 1
-	multimesh.buffer = buffer
-	multimesh.visible_instance_count = count
+		dirty = true
 
 func add_gate(center: Vector2, amount: int) -> void:
 	var points := PackedVector2Array()
@@ -59,3 +60,8 @@ func add_gate(center: Vector2, amount: int) -> void:
 		points.append(center + Vector2(rng.randf_range(-24, -12), rng.randf_range(-45, 45)))
 	add_stains(points)
 
+func _process(_delta: float) -> void:
+	if dirty:
+		dirty = false
+		multimesh.buffer = buffer
+		multimesh.visible_instance_count = count

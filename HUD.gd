@@ -1,366 +1,291 @@
 extends Control
 
-# Game HUD: one top bar (campaign, gate, resources, actions), a collapsible
-# army drawer on the right and a result banner. The mutation tree is a separate
-# full screen panel.
+# HUD logic. Every widget lives in ui/HUD.tscn; this script only wires the
+# buttons and pushes game state into the nodes.
 
 const ThemeKit = preload("res://CampTheme.gd")
 const Progress = preload("res://Progression.gd")
+const Abilities = preload("res://Abilities.gd")
+const AbilityBar = preload("res://AbilityBar.gd")
 
 const ACTIVE := 1
 const VICTORY := 2
 const DEFEAT := 3
-const BAR_HEIGHT := 58.0
 
-signal tree_requested
+signal camp_requested(tab: String)
 signal start_requested
-signal travel_requested(level: int)
+signal ability_requested(index: int)
 
 var progress: Progress
 var phase := 0
 var gate_hp := 0
 var gate_max_hp := 0
 var active := 0
+var fallen := 0
 var earned := 0
 var test_mode := false
 var fps := 0.0
 var sim_ms := 0.0
 var reason := ""
 var blocked := false
-var drawer_open := false
-var syncing := false
-var spawn_world := Vector2.ZERO
-var gate_world := Vector2.ZERO
+var sapper_count := 0
+var royal_favor := 0.0
+var royal_favor_max := 100.0
+var royal_favor_source := "EARNED FROM KILLS"
+var kingdom_summary := ""
+var banner_world := Vector2.ZERO
+var banner_left := 0.0
+var banner_total := 5.0
+var banner_radius := 190.0
+var warboss_active := false
+var warboss_world := Vector2.ZERO
+var warboss_hp := 0.0
+var warboss_max_hp := 1.0
+var warboss_left := 0.0
+var warboss_total := 1.0
+var warboss_radius := 150.0
+var world_mouse_getter: Callable
+var target_validator: Callable
 
-var bar_title: Label
-var status_label: Label
-var gate_label: Label
-var scrap_chip: Label
-var reserve_chip: Label
-var army_button: Button
-var tree_button: Button
-var unleash: Button
-var result_panel: PanelContainer
-var result_title: Label
-var result_reason: Label
-var drawer: PanelContainer
-var reserve_label: Label
-var recruit: Button
-var deploy_label: Label
-var deploy_slider: HSlider
-var standard_label: Label
-var runner_label: Label
-var runner_slider: HSlider
-var shield_label: Label
-var shield_slider: HSlider
-var level_label: Label
-var prev_button: Button
-var next_button: Button
+var picker_slot := -1
+
+@onready var top_bar: Panel = $TopBar
+@onready var bar_title: Label = $TopBar/Row/BarTitle
+@onready var status_label: Label = $TopBar/Row/StatusLabel
+@onready var scrap_chip: Label = $TopBar/Row/ScrapChip/ScrapLabel
+@onready var trophy_chip: Label = $TopBar/Row/TrophyChip/TrophyLabel
+@onready var reserve_chip: Label = $TopBar/Row/ReserveChip/ReserveLabel
+@onready var campaign_button: Button = $TopBar/Row/CampaignButton
+@onready var warband_button: Button = $TopBar/Row/WarbandButton
+@onready var arsenal_button: Button = $TopBar/Row/ArsenalButton
+@onready var unleash: Button = $TopBar/Row/Unleash
+@onready var raid_hud: Control = $RaidHud
+@onready var gate_meter: Control = $RaidHud/GateMeter
+@onready var gate_label: Label = $RaidHud/GateMeter/GateLabel
+@onready var counters_label: Label = $RaidHud/Counters/CountersLabel
+@onready var sapper_hint: Label = $RaidHud/SapperHint
+@onready var royal_favor_panel: PanelContainer = $RaidHud/RoyalFavorPanel
+@onready var royal_favor_label: Label = $RaidHud/RoyalFavorPanel/Column/RoyalFavorLabel
+@onready var royal_favor_bar: ProgressBar = $RaidHud/RoyalFavorPanel/Column/RoyalFavorBar
+@onready var result_panel: PanelContainer = $ResultPanel
+@onready var result_title: Label = $ResultPanel/Column/ResultTitle
+@onready var result_reason: Label = $ResultPanel/Column/ResultReason
+@onready var result_kingdom_stats: Label = $ResultPanel/Column/KingdomStats
+@onready var ability_bar: AbilityBar = $AbilityBar
+@onready var loadout_picker: PanelContainer = $LoadoutPicker
+@onready var picker_title: Label = $LoadoutPicker/Column/PickerTitle
+@onready var picker_list: VBoxContainer = $LoadoutPicker/Column/PickerList
+@onready var spawn_tag: Label = $SpawnTag
+@onready var gate_tag: Label = $GateTag
 
 func _ready() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_build_bar()
-	_build_result()
-	_build_drawer()
+	bar_title.gui_input.connect(_on_title_input)
+	campaign_button.pressed.connect(func(): camp_requested.emit("campaign"))
+	warband_button.pressed.connect(func(): camp_requested.emit("warband"))
+	arsenal_button.pressed.connect(func(): camp_requested.emit("arsenal"))
+	unleash.pressed.connect(func(): start_requested.emit())
+	ability_bar.ability_requested.connect(func(index: int): ability_requested.emit(index))
+	ability_bar.slot_edit_requested.connect(_open_loadout_picker)
 	_refresh()
 
-func _button(parent: Node, text: String, primary: bool = false) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.focus_mode = Control.FOCUS_NONE
-	ThemeKit.button(button, primary)
-	parent.add_child(button)
-	return button
-
-func _slider(parent: Node) -> HSlider:
-	var slider := HSlider.new()
-	slider.focus_mode = Control.FOCUS_NONE
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	parent.add_child(slider)
-	return slider
-
-func _chip(parent: Node, text: String, color: Color) -> Label:
-	var chip := PanelContainer.new()
-	chip.add_theme_stylebox_override("panel", ThemeKit.box(Color("182a21"), Color(color, 0.55), 8, 1))
-	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	parent.add_child(chip)
-	var label := ThemeKit.label(text, 14, ThemeKit.INK)
-	chip.add_child(label)
-	return label
-
-func _build_bar() -> void:
-	var bar := Panel.new()
-	add_child(bar)
-	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	bar.offset_left = 0
-	bar.offset_right = 0
-	bar.offset_top = 0
-	bar.offset_bottom = BAR_HEIGHT
-	bar.mouse_filter = Control.MOUSE_FILTER_STOP
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.05, 0.08, 0.06, 0.97)
-	style.border_color = Color("2f3f30")
-	style.border_width_bottom = 2
-	bar.add_theme_stylebox_override("panel", style)
-	var row := HBoxContainer.new()
-	bar.add_child(row)
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = 16
-	row.offset_right = -16
-	row.offset_top = 8
-	row.offset_bottom = -8
-	row.add_theme_constant_override("separation", 12)
-	bar_title = ThemeKit.label("", 19, ThemeKit.GOLD)
-	bar_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(bar_title)
-	gate_label = ThemeKit.label("", 14, ThemeKit.MUTED)
-	gate_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(gate_label)
-	status_label = ThemeKit.label("READY", 13, ThemeKit.GREEN)
-	status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(status_label)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(spacer)
-	scrap_chip = _chip(row, "Scrap 0", ThemeKit.GOLD)
-	reserve_chip = _chip(row, "Reserve 0", Color("9fc0dd"))
-	army_button = _button(row, "Army  ▸", false)
-	army_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	army_button.pressed.connect(toggle_army)
-	tree_button = _button(row, "Mutations  [T]", false)
-	tree_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tree_button.pressed.connect(func(): tree_requested.emit())
-	unleash = _button(row, "UNLEASH  [Space]", true)
-	unleash.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	unleash.add_theme_font_size_override("font_size", 16)
-	unleash.custom_minimum_size = Vector2(182, 0)
-	unleash.pressed.connect(func(): start_requested.emit())
-
-func _build_result() -> void:
-	result_panel = PanelContainer.new()
-	add_child(result_panel)
-	result_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	result_panel.offset_left = -220
-	result_panel.offset_right = 220
-	result_panel.offset_top = 74
-	result_panel.offset_bottom = 146
-	result_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ThemeKit.panel(result_panel)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 2)
-	result_panel.add_child(column)
-	result_title = ThemeKit.label("VICTORY", 18, ThemeKit.GOLD)
-	result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(result_title)
-	result_reason = ThemeKit.label("", 13, ThemeKit.MUTED)
-	result_reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	result_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(result_reason)
-
-func _build_drawer() -> void:
-	drawer = PanelContainer.new()
-	add_child(drawer)
-	drawer.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	drawer.offset_left = -320
-	drawer.offset_right = -14
-	drawer.offset_top = BAR_HEIGHT + 12
-	drawer.offset_bottom = -20
-	drawer.mouse_filter = Control.MOUSE_FILTER_STOP
-	ThemeKit.panel(drawer)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	drawer.add_child(scroll)
-	var column := VBoxContainer.new()
-	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_theme_constant_override("separation", 8)
-	scroll.add_child(column)
-	var header := HBoxContainer.new()
-	column.add_child(header)
-	var title := ThemeKit.label("ARMY", 18, ThemeKit.GOLD)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
-	var hide_button := _button(header, "Hide", false)
-	hide_button.add_theme_font_size_override("font_size", 12)
-	hide_button.pressed.connect(toggle_army)
-	reserve_label = ThemeKit.label("", 14, ThemeKit.MUTED)
-	column.add_child(reserve_label)
-	recruit = _button(column, "Recruit +5", false)
-	recruit.pressed.connect(_recruit)
-	column.add_child(HSeparator.new())
-	deploy_label = ThemeKit.label("", 15)
-	column.add_child(deploy_label)
-	deploy_slider = _slider(column)
-	deploy_slider.value_changed.connect(_deploy_changed)
-	standard_label = ThemeKit.label("", 14, ThemeKit.GREEN)
-	standard_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	standard_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_child(standard_label)
-	runner_label = ThemeKit.label("", 14)
-	runner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	runner_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_child(runner_label)
-	runner_slider = _slider(column)
-	runner_slider.step = 0.05
-	runner_slider.max_value = 1
-	runner_slider.value_changed.connect(_runner_changed)
-	shield_label = ThemeKit.label("", 14)
-	shield_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	shield_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_child(shield_label)
-	shield_slider = _slider(column)
-	shield_slider.step = 0.05
-	shield_slider.max_value = 1
-	shield_slider.value_changed.connect(_shield_changed)
-	column.add_child(HSeparator.new())
-	column.add_child(ThemeKit.label("CAMPAIGN", 13, ThemeKit.GOLD))
-	level_label = ThemeKit.label("", 14, ThemeKit.MUTED)
-	column.add_child(level_label)
-	var navigation := HBoxContainer.new()
-	column.add_child(navigation)
-	prev_button = _button(navigation, "◀ Previous", false)
-	next_button = _button(navigation, "Next ▶", false)
-	prev_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	next_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prev_button.pressed.connect(func(): travel_requested.emit(progress.level - 1))
-	next_button.pressed.connect(func(): travel_requested.emit(progress.level + 1))
-	var tip := ThemeKit.label("Your reserve is the goblin army for the next raid. Win to unlock the next map.\nWASD / drag: pan   Wheel: zoom   Tab: overview   F: follow", 12, ThemeKit.MUTED)
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_child(tip)
+func _on_title_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		camp_requested.emit("campaign")
 
 func setup(new_progress: Progress) -> void:
 	progress = new_progress
 	_refresh()
 
-func update_display(new_phase: int, hp: int, max_hp: int, new_active: int, new_earned: int, testing: bool, new_fps: float, new_sim_ms: float, new_reason: String, is_blocked: bool) -> void:
+func update_display(new_phase: int, hp: int, max_hp: int, new_active: int, new_fallen: int, new_earned: int, testing: bool, new_fps: float, new_sim_ms: float, new_reason: String, is_blocked: bool, new_sapper_count: int = 0) -> void:
 	phase = new_phase
 	gate_hp = hp
 	gate_max_hp = max_hp
 	active = new_active
+	fallen = new_fallen
 	earned = new_earned
 	test_mode = testing
 	fps = new_fps
 	sim_ms = new_sim_ms
 	reason = new_reason
 	blocked = is_blocked
+	sapper_count = maxi(0, new_sapper_count)
 	_refresh()
+
+func set_royal_favor(current: float, maximum: float, source_label: String = "EARNED FROM KILLS") -> void:
+	royal_favor_max = maxf(1.0, maximum)
+	royal_favor = clampf(current, 0.0, royal_favor_max)
+	royal_favor_source = source_label
+	if is_node_ready():
+		royal_favor_label.text = "ROYAL FAVOR  %d / %d   (%s)" % [roundi(royal_favor), roundi(royal_favor_max), royal_favor_source]
+		royal_favor_bar.max_value = royal_favor_max
+		royal_favor_bar.value = royal_favor
+
+func set_kingdom_raid_summary(summary: String) -> void:
+	kingdom_summary = summary
+	if is_node_ready():
+		result_kingdom_stats.text = kingdom_summary
+		result_kingdom_stats.visible = not kingdom_summary.is_empty()
 
 func set_markers(spawn: Vector2, gate: Vector2) -> void:
-	spawn_world = spawn
-	gate_world = gate
+	spawn_tag.world_pos = spawn
+	gate_tag.world_pos = gate
 
-func toggle_army() -> void:
-	if phase == ACTIVE or test_mode:
+func set_banner(world: Vector2, left: float, radius: float, total: float = 5.0) -> void:
+	banner_world = world
+	banner_total = maxf(0.1, total)
+	banner_left = left
+	banner_radius = radius
+
+func set_warboss(active_now: bool, world: Vector2, hp: float, max_hp: float, left: float, total: float, radius: float) -> void:
+	warboss_active = active_now
+	warboss_world = world
+	warboss_hp = hp
+	warboss_max_hp = maxf(1.0, max_hp)
+	warboss_left = left
+	warboss_total = maxf(0.1, total)
+	warboss_radius = radius
+
+func trigger_ability(index: int) -> bool:
+	if ability_bar == null:
+		return false
+	return ability_bar.try_activate(index)
+
+func _clear_picker_rows() -> void:
+	if picker_list == null:
 		return
-	drawer_open = not drawer_open
-	_refresh()
+	for child in picker_list.get_children():
+		picker_list.remove_child(child)
+		child.queue_free()
+
+func _picker_option(text: String, primary: bool = false, min_height: float = 32.0) -> Button:
+	var option := Button.new()
+	option.text = text
+	option.focus_mode = Control.FOCUS_NONE
+	option.theme_type_variation = &"PrimaryButton" if primary else &"CompactButton"
+	option.custom_minimum_size = Vector2(0, min_height)
+	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	option.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	picker_list.add_child(option)
+	return option
+
+func _open_loadout_picker(slot: int) -> void:
+	if progress == null or phase != 0 or test_mode:
+		return
+	if loadout_picker.visible and picker_slot == slot:
+		close_loadout_picker()
+		return
+	picker_slot = clampi(slot, 0, Progress.LOADOUT_SIZE - 1)
+	picker_title.text = "SELECT ABILITY (SLOT %d)" % (picker_slot + 1)
+	_clear_picker_rows()
+	for id in progress.unlocked_abilities():
+		var def: Dictionary = Abilities.get_def(id)
+		if def.is_empty():
+			continue
+		var where := progress.loadout.find(id)
+		var mark := " [EQUIPPED]" if where == picker_slot else ""
+		var option := _picker_option("%s%s: %s" % [str(def.name), mark, str(def.desc)], where == picker_slot, 32.0)
+		option.pressed.connect(_pick_loadout.bind(picker_slot, id))
+	var clear_option := _picker_option("None (Empty slot)", false, 28.0)
+	clear_option.pressed.connect(_pick_loadout.bind(picker_slot, ""))
+	loadout_picker.visible = true
+	loadout_picker.reset_size()
+	loadout_picker.offset_top = loadout_picker.offset_bottom - loadout_picker.get_combined_minimum_size().y
+	loadout_picker.move_to_front()
+
+func close_loadout_picker() -> void:
+	if loadout_picker != null:
+		loadout_picker.visible = false
+	picker_slot = -1
+
+func _pick_loadout(slot: int, id: String) -> void:
+	if progress == null:
+		return
+	if progress.set_loadout_slot(slot, id):
+		if ability_bar != null:
+			ability_bar.configure(progress.loadout, progress.cooldown_multiplier())
+		_refresh()
+	close_loadout_picker()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if loadout_picker == null or not loadout_picker.visible:
+		return
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		close_loadout_picker()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed:
+		close_loadout_picker()
 
 func _refresh() -> void:
 	if not is_node_ready():
 		return
 	var can_manage: bool = phase != ACTIVE and not test_mode
 	if progress != null:
-		bar_title.text = "%d  ·  %s" % [progress.level + 1, Progress.NAMES[progress.level].to_upper()]
-		scrap_chip.text = "Scrap  %d" % progress.bank
-		reserve_chip.text = "Reserve  %d" % progress.reserve
-		prev_button.disabled = progress.level == 0
-		next_button.disabled = progress.level >= progress.unlocked_level
-		level_label.text = "%d / %d   %s" % [progress.level + 1, Progress.MAPS.size(), Progress.NAMES[progress.level]]
-		_refresh_army()
-	gate_label.text = "Gate  %d / %d   ·   Field  %d" % [gate_hp, gate_max_hp, active]
+		bar_title.text = "%d. %s" % [progress.level + 1, str(Progress.NAMES[progress.level]).to_upper()]
+		if progress.debug_infinite_resources:
+			scrap_chip.text = "Scrap ∞"
+			trophy_chip.text = "Trophies ∞"
+			reserve_chip.text = "Reserve %d" % progress.reserve
+		else:
+			scrap_chip.text = "Scrap %d" % progress.bank
+			trophy_chip.text = "Trophies %d" % progress.trophies
+			reserve_chip.text = "Reserve %d" % progress.reserve
+		if ability_bar != null:
+			ability_bar.configure(progress.loadout, progress.cooldown_multiplier())
 	match phase:
 		ACTIVE:
-			status_label.text = "RAID ACTIVE"
-			status_label.add_theme_color_override("font_color", ThemeKit.GREEN)
+			status_label.text = "ACTIVE"
+			status_label.add_theme_color_override("font_color", ThemeKit.SUCCESS)
 		VICTORY:
 			status_label.text = "VICTORY"
-			status_label.add_theme_color_override("font_color", ThemeKit.GOLD)
+			status_label.add_theme_color_override("font_color", ThemeKit.SUCCESS)
 		DEFEAT:
 			status_label.text = "DEFEATED"
-			status_label.add_theme_color_override("font_color", Color("e07a5f"))
+			status_label.add_theme_color_override("font_color", ThemeKit.DANGER)
 		_:
-			status_label.text = "TEST MODE" if test_mode else ("BLOCKED" if blocked else "READY")
-			status_label.add_theme_color_override("font_color", ThemeKit.MUTED if test_mode else ThemeKit.GREEN)
+			status_label.text = "TEST" if test_mode else ("BLOCKED" if blocked else "READY")
+			status_label.add_theme_color_override("font_color", ThemeKit.TEXT_MUTED if test_mode else ThemeKit.SUCCESS)
+	if progress != null and progress.debug_infinite_resources and phase != ACTIVE:
+		status_label.text = "DEBUG ∞"
+		status_label.add_theme_color_override("font_color", ThemeKit.ACCENT)
 	scrap_chip.get_parent().visible = not test_mode
+	trophy_chip.get_parent().visible = not test_mode
 	reserve_chip.get_parent().visible = not test_mode
-	army_button.visible = can_manage
-	army_button.text = "Army  ▾" if drawer_open else "Army  ▸"
-	tree_button.visible = can_manage
+	campaign_button.visible = can_manage
+	warband_button.visible = can_manage
+	arsenal_button.visible = can_manage
 	unleash.visible = can_manage
-	unleash.text = "UNLEASH  [Space]" if phase == 0 else "RAID AGAIN  [Space]"
+	unleash.text = "WAAAAAAAGH!!! [Space]" if phase == 0 else "TRY 'GAIN! [Space]"
+	top_bar.visible = phase != ACTIVE
+	raid_hud.visible = phase == ACTIVE
+	royal_favor_panel.visible = phase == ACTIVE
+	if phase == ACTIVE:
+		gate_meter.ratio = float(gate_hp) / float(maxi(1, gate_max_hp))
+		gate_label.text = "GATE: %d / %d" % [gate_hp, gate_max_hp]
+		counters_label.text = "GOBBOS STANDIN': %d  |  DEAD 'UNS: %d" % [active, fallen]
+		sapper_hint.visible = sapper_count > 0
+		sapper_hint.text = "D  DETONATE SAPPERS (%d)" % sapper_count
+		royal_favor_label.text = "ROYAL FAVOR  %d / %d   (%s)" % [roundi(royal_favor), roundi(royal_favor_max), royal_favor_source]
+		royal_favor_bar.max_value = royal_favor_max
+		royal_favor_bar.value = royal_favor
+	else:
+		sapper_hint.visible = false
+	spawn_tag.visible = phase == 0 and not test_mode
+	gate_tag.visible = phase == 0 and not test_mode
+	if ability_bar != null:
+		ability_bar.set_active(phase == ACTIVE and not test_mode)
+		ability_bar.set_editable(phase == 0 and not test_mode)
+		ability_bar.visible = not test_mode and (phase == ACTIVE or phase == 0)
+	if not (phase == 0 and not test_mode):
+		close_loadout_picker()
 	result_panel.visible = (phase == VICTORY or phase == DEFEAT) and not test_mode
 	if result_panel.visible:
-		result_title.text = "VICTORY" if phase == VICTORY else "RAID ENDED"
-		result_reason.text = "%s   +%d Scrap" % [reason, earned]
-	if phase == ACTIVE:
-		drawer_open = false
-	drawer.visible = drawer_open and can_manage
-	queue_redraw()
+		result_title.text = "WE WINZ!!!" if phase == VICTORY else "BACK TO DA CAVE"
+		result_reason.text = "%s | SPOILS: %d Scrap" % [reason, earned]
+		result_kingdom_stats.text = kingdom_summary
+		result_kingdom_stats.visible = not kingdom_summary.is_empty()
 
-func _refresh_army() -> void:
-	if progress == null:
+func _process(delta: float) -> void:
+	if phase != ACTIVE:
 		return
-	syncing = true
-	reserve_label.text = "Reserve  %d / 4000" % progress.reserve
-	var cost: int = progress.recruit_cost()
-	recruit.text = "Recruit +5  ·  %d Scrap" % cost
-	recruit.disabled = progress.bank < cost or progress.reserve >= 4000
-	var amount: int = progress.selected_count()
-	deploy_label.text = "Deploy   %d / %d" % [amount, progress.reserve]
-	deploy_slider.min_value = 1
-	deploy_slider.max_value = progress.reserve
-	deploy_slider.step = 1
-	deploy_slider.set_value_no_signal(amount)
-	var runners: bool = progress.has("runner_breeding")
-	var shields: bool = progress.has("shield_breeding")
-	runner_label.text = "Runners   %d%%" % roundi(progress.runner_share * 100) if runners else "Runners  ·  unlock Runner Breeding in Mutations"
-	shield_label.text = "Shields   %d%%" % roundi(progress.shield_share * 100) if shields else "Shields  ·  unlock Shield Breeding in Mutations"
-	runner_slider.visible = runners
-	shield_slider.visible = shields
-	runner_slider.set_value_no_signal(progress.runner_share)
-	shield_slider.set_value_no_signal(progress.shield_share)
-	standard_label.text = "Standard goblins   %d%%" % roundi((1.0 - progress.runner_share - progress.shield_share) * 100)
-	syncing = false
-
-func _recruit() -> void:
-	progress.buy_reserve()
-	_refresh()
-
-func _deploy_changed(value: float) -> void:
-	if syncing:
-		return
-	progress.deploy_count = -1 if roundi(value) == progress.reserve else roundi(value)
-	progress.save_state()
-	_refresh()
-
-func _runner_changed(value: float) -> void:
-	if syncing:
-		return
-	progress.runner_share = minf(value, 1.0 - progress.shield_share)
-	progress.save_state()
-	_refresh()
-
-func _shield_changed(value: float) -> void:
-	if syncing:
-		return
-	progress.shield_share = minf(value, 1.0 - progress.runner_share)
-	progress.save_state()
-	_refresh()
-
-func _map_label(world: Vector2, title: String) -> void:
-	var p := get_viewport().get_canvas_transform() * world
-	var view := get_viewport_rect().size
-	if p.x < 55 or p.x > view.x - 55 or p.y < 100 or p.y > view.y - 45:
-		return
-	var font := ThemeDB.fallback_font
-	var width := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16
-	var r := Rect2(p + Vector2(-width * 0.5, -33), Vector2(width, 21))
-	draw_rect(r, Color(0.055, 0.085, 0.065, 0.9))
-	draw_string(font, r.position + Vector2(0, 15), title, HORIZONTAL_ALIGNMENT_CENTER, width, 13, ThemeKit.GOLD)
-
-func _draw() -> void:
-	if phase != 0 or test_mode:
-		return
-	_map_label(spawn_world, "SPAWN")
-	_map_label(gate_world, "GATE")
+	if banner_left > 0.0:
+		banner_left = maxf(0.0, banner_left - delta)

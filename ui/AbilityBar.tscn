@@ -1,0 +1,57 @@
+[gd_scene format=3 uid="uid://bp4k0ysg7adgn"]
+
+[ext_resource type="Script" uid="uid://c7horde2arms" path="res://AbilityBar.gd" id="1_bar"]
+[ext_resource type="Script" uid="uid://b5nb8w580awdl" path="res://ui/AbilitySlot.gd" id="2_slot"]
+[ext_resource type="Theme" uid="uid://lqhbsvrq761f" path="res://ui/theme.tres" id="3_theme"]
+
+[node name="AbilityBar" type="Control" unique_id=2120951593]
+custom_minimum_size = Vector2(300, 112)
+layout_mode = 3
+anchors_preset = 0
+theme = ExtResource("3_theme")
+script = ExtResource("1_bar")
+
+[node name="Hint" type="Label" parent="." unique_id=1243399334]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_right = 18.0
+offset_bottom = 28.0
+grow_horizontal = 2
+theme_type_variation = &"GoldLabel"
+theme_override_font_sizes/font_size = 24
+text = "ABILITY LOADOUT   ·   click a slot to change"
+horizontal_alignment = 1
+
+[node name="Slots" type="HBoxContainer" parent="." unique_id=1281719343]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = 30.0
+offset_bottom = 16.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+alignment = 1
+
+[node name="Slot0" type="Control" parent="Slots" unique_id=709695868]
+custom_minimum_size = Vector2(92, 96)
+layout_mode = 2
+theme = ExtResource("3_theme")
+script = ExtResource("2_slot")
+
+[node name="Slot1" type="Control" parent="Slots" unique_id=1550083493]
+custom_minimum_size = Vector2(92, 96)
+layout_mode = 2
+theme = ExtResource("3_theme")
+script = ExtResource("2_slot")
+index = 1
+
+[node name="Slot2" type="Control" parent="Slots" unique_id=1271830505]
+custom_minimum_size = Vector2(92, 96)
+layout_mode = 2
+theme = ExtResource("3_theme")
+script = ExtResource("2_slot")
+index = 2

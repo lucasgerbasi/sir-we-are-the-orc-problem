@@ -27,4 +27,3 @@ func _draw() -> void:
 			draw_line(center - d * 4.0, tip, color, 2, true)
 			draw_line(tip, tip - d.rotated(0.65) * 3.0, color, 2, true)
 			draw_line(tip, tip - d.rotated(-0.65) * 3.0, color, 2, true)
-

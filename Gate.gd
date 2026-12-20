@@ -1,19 +1,19 @@
 extends Node2D
 
 var half_width := 68.0
-var hp := 10
-var max_hp := 10
+var hp := 10.0
+var max_hp := 10.0
 var impact := 0.0
 
 func set_span(value: float) -> void:
 	half_width = value
 	queue_redraw()
 
-func set_health(value: int, maximum: int) -> void:
+func set_health(value: float, maximum: float) -> void:
 	if value < hp:
 		impact = 0.18
 	hp = value
-	max_hp = maxi(1, maximum)
+	max_hp = maxf(1.0, maximum)
 	queue_redraw()
 
 func _process(delta: float) -> void:
@@ -34,5 +34,5 @@ func _draw() -> void:
 		draw_rect(tower, Color("#4c3828"))
 		draw_rect(tower.grow(-3), Color("#997044"))
 		draw_line(tower.position + Vector2(5, 6), tower.end - Vector2(5, 6), Color("#65472e"), 2)
-	if hp * 3 <= max_hp:
+	if hp * 3.0 <= max_hp:
 		draw_polyline(PackedVector2Array([shake + Vector2(9, -25), shake + Vector2(-2, -12), shake + Vector2(3, 3), shake + Vector2(-9, 16)]), Color("#412b1c"), 3)
