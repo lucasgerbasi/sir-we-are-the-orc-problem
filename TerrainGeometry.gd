@@ -19,7 +19,7 @@ var buckets: Dictionary = {}
 var boundary_segments: Array[PackedVector2Array] = []
 var has_boundaries := false
 
-func build(roads: Array, walls: Array, dimensions: Vector2i, boundaries: bool = true) -> void:
+func build(terrain_regions: Array, walls: Array, dimensions: Vector2i, boundaries: bool = true) -> void:
 	world_size = dimensions
 	mask_size = Vector2i(ceili(dimensions.x / MASK_CELL), ceili(dimensions.y / MASK_CELL))
 	mask.resize(mask_size.x * mask_size.y)
@@ -30,12 +30,12 @@ func build(roads: Array, walls: Array, dimensions: Vector2i, boundaries: bool = 
 	boundary_segments.clear()
 	has_boundaries = false
 	var shapes: Array = []
-	for road in roads:
-		var pts := _simplify_contour(road.points)
+	for region in terrain_regions:
+		var pts := _simplify_contour(region.points)
 		if pts.size() < 3:
 			continue
 		shapes.append(pts)
-		_raster(pts, int(road.cost))
+		_raster(pts, int(region.cost))
 	var wall_shapes: Array = []
 	for wall in walls:
 		var pts := _simplify_contour(wall.points)
@@ -174,13 +174,13 @@ func _carve_safe_mask(a: Vector2, b: Vector2, radius: float) -> void:
 			if p.distance_squared_to(a + d * t) <= r2:
 				safe_mask[idx] = 0
 
-func _inside(p: Vector2, roads: Array, walls: Array) -> bool:
-	var on_road := false
-	for road in roads:
-		if Geometry2D.is_point_in_polygon(p, road):
-			on_road = true
+func _inside(p: Vector2, terrain_shapes: Array, walls: Array) -> bool:
+	var on_terrain := false
+	for terrain_shape in terrain_shapes:
+		if Geometry2D.is_point_in_polygon(p, terrain_shape):
+			on_terrain = true
 			break
-	if not on_road:
+	if not on_terrain:
 		return false
 	for wall in walls:
 		if Geometry2D.is_point_in_polygon(p, wall):
@@ -212,8 +212,15 @@ func _raster(points: PackedVector2Array, value: int) -> void:
 			var right := clampi(ceili(xs[k + 1] / MASK_CELL - 0.5), 0, mask_size.x)
 			for x in range(left, right):
 				var idx := y * mask_size.x + x
-				if value == 0 or mask[idx] == 0 or value < mask[idx]:
-					mask[idx] = value
+				if value == 0:
+					mask[idx] = 0
+				elif value == 1:
+					# Battlefield and Road regions establish walkable ground.
+					mask[idx] = maxi(mask[idx], value)
+				elif mask[idx] != 0:
+					# Rough-ground regions are cost overlays, never standalone
+					# walkable islands outside a road/battlefield.
+					mask[idx] = maxi(mask[idx], value)
 
 func _add_boundary(a: Vector2, b: Vector2) -> void:
 	if a.distance_squared_to(b) < 0.0001:

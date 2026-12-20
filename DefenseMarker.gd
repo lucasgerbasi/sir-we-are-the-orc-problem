@@ -6,7 +6,7 @@ extends Marker2D
 
 enum Kind { ARCHER_TOWER, WARDEN, KNIGHT_TOWER }
 
-@export var kind: Kind = Kind.ARCHER_TOWER:
+@export_enum("Archer Tower", "Warden", "Knight Tower") var kind: int = Kind.ARCHER_TOWER:
 	set(value):
 		kind = value
 		queue_redraw()

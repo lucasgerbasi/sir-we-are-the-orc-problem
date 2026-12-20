@@ -9,6 +9,7 @@ const FlowField = preload("res://FlowField.gd")
 const TerrainGeometry = preload("res://TerrainGeometry.gd")
 const NavigationFieldScript = preload("res://NavigationField.gd")
 const TerrainRegionScript = preload("res://TerrainRegion.gd")
+const MapLayoutScript = preload("res://MapLayout.gd")
 const Units = preload("res://Units.gd")
 const HumanUnits = preload("res://HumanUnits.gd")
 const SwarmScript = preload("res://Swarm.gd")
@@ -446,7 +447,7 @@ func _test_terrain_geometry_foundation() -> void:
 	])
 	var geometry := TerrainGeometry.new()
 	geometry.build([{"points": rectangle, "cost": 1}], [], Vector2i(200, 120), true)
-	check(geometry.has_boundaries and geometry.boundary_segments.size() == 4, "simple road contour produces four exact collision edges")
+	check(geometry.has_boundaries and geometry.boundary_segments.size() == 4, "simple battlefield contour produces four exact collision edges")
 	check(geometry.safe(Vector2(80, 60), 7.0), "road interior clears a standard troop radius")
 	check(not geometry.safe(Vector2(40, 26), 7.0), "exact collision check rejects positions too close to an edge")
 	var nav = NavigationFieldScript.new()
@@ -462,7 +463,7 @@ func _test_terrain_geometry_foundation() -> void:
 	var overlap_b := PackedVector2Array([Vector2(90, 20), Vector2(180, 20), Vector2(180, 100), Vector2(90, 100)])
 	var joined_geometry := TerrainGeometry.new()
 	joined_geometry.build([{"points": overlap_a, "cost": 1}, {"points": overlap_b, "cost": 1}], [], Vector2i(200, 120), true)
-	check(joined_geometry.safe(Vector2(100, 60), 12.0), "overlapping road regions do not create hidden internal collision edges")
+	check(joined_geometry.safe(Vector2(100, 60), 12.0), "overlapping battlefield regions do not create hidden internal collision edges")
 
 func _test_flow_field() -> void:
 	print("FlowField: maps build and reach the gate")
@@ -471,15 +472,37 @@ func _test_flow_field() -> void:
 		root.add_child(map)
 		await process_frame
 		var layout = map
-		var roads: Array = layout.regions("Roads")
+		var terrain: Array = layout.regions("Terrain")
+		check(map.get_node_or_null("Terrain") != null, "%s uses the new Terrain region group" % path)
+		check(map.get_node_or_null("Terrain/Battlefield") != null and terrain.size() == 3, "%s uses one authored battlefield plus two terrain overlays" % path)
+		check(map.get_node_or_null("EnvironmentArt") != null, "%s has authored gate-quarter and map identity art" % path)
 		var geometry := TerrainGeometry.new()
-		geometry.build(roads, layout.regions("Walls"), layout.map_size, true)
-		check(geometry.has_boundaries and not geometry.boundary_segments.is_empty(), "%s builds collision contours from the same region polygons as the renderer" % path)
-		var has_synthetic_patch := false
-		for road in roads:
-			if road.has("fillet"):
-				has_synthetic_patch = true
-		check(not has_synthetic_patch, "%s has no hidden synthetic road-junction wedges" % path)
+		geometry.build(terrain, layout.regions("Walls"), layout.map_size, true)
+		check(geometry.has_boundaries and not geometry.boundary_segments.is_empty(), "%s builds collision contours from the same terrain polygons as the renderer" % path)
+		var posts := map.get_node_or_null("DefensePosts")
+		if posts != null:
+			for post in posts.get_children():
+				var post_marker := post as Node2D
+				if post_marker != null:
+					check(geometry.safe(post_marker.position, 7.0), "%s defense post %s has battlefield clearance" % [path, post.name])
+		var map_theme_id: int = int(map.get("map_theme"))
+		var battlefield := map.get_node("Terrain/Battlefield") as Polygon2D
+		var expected_surface := Color("#789b59") if map_theme_id == MapLayoutScript.MapTheme.OUTPOST else (Color("#55794c") if map_theme_id == MapLayoutScript.MapTheme.BRIAR_PASS else Color("#85866a"))
+		check(battlefield.color.is_equal_approx(expected_surface), "%s has a visible map-specific battlefield surface tint" % path)
+		var rough_sample := Vector2(940, 420) if map_theme_id == MapLayoutScript.MapTheme.OUTPOST else (Vector2(1040, 680) if map_theme_id == MapLayoutScript.MapTheme.BRIAR_PASS else Vector2(1000, 960))
+		var wall_regions: Array = layout.regions("Walls")
+		var expected_wall_count := 24 if map_theme_id == MapLayoutScript.MapTheme.OUTPOST else (26 if map_theme_id == MapLayoutScript.MapTheme.BRIAR_PASS else 29)
+		check(wall_regions.size() >= expected_wall_count, "%s has a dense tower-defense wall network with multiple chokepoints" % path)
+		if map_theme_id == MapLayoutScript.MapTheme.BRIAR_PASS:
+			check(map.get_node_or_null("Walls/HeartwoodCurtain_1") != null and map.get_node_or_null("Walls/WestRootHook") != null and map.get_node_or_null("Walls/FallenPineNorth") != null, "%s has slanted thorn curtains, root hooks and organic islands" % path)
+		elif map_theme_id == MapLayoutScript.MapTheme.CITADEL:
+			check(map.get_node_or_null("Walls/WestCurtain_1") != null and map.get_node_or_null("Walls/GatehouseCurtain_1") != null and map.get_node_or_null("Walls/NorthwestBarracksYard") != null, "%s has layered fortress curtains and defensible barracks yards" % path)
+		else:
+			check(map.get_node_or_null("Walls/WestSluice_1") != null and map.get_node_or_null("Walls/OldWellEnclosure") != null and map.get_node_or_null("Walls/MarketHallNorth") != null, "%s has a ruined settlement maze with tower pockets" % path)
+		check(geometry.cost_at(rough_sample) == 2 and geometry.safe(rough_sample, 7.0), "%s rough-ground overlay adds cost without blocking movement" % path)
+		check(map.get_node_or_null("Terrain/MainRoad") == null and map.get_node_or_null("Terrain/Detour1") == null, "%s has no legacy road/detour regions" % path)
+		check(geometry.safe(layout.gate_position() + Vector2(55.0, 0.0), 7.0), "%s has traversable courtyard space beyond the Gate" % path)
+		check(geometry.safe(layout.block_center(), 7.0), "%s temporary blocker marker sits in a valid lane pocket" % path)
 		var reverse_field: Dictionary = FlowField.build(
 			layout, false, geometry, layout.spawn_position(), true,
 			Vector2.INF, PackedInt32Array(), [], 0.0, HumanUnits.MAX_COLLISION_RADIUS
@@ -495,7 +518,15 @@ func _test_flow_field() -> void:
 		var reverse_gate_y := clampi(int(gate_approach.y / FlowField.CELL), 0, reverse_size.y - 1)
 		var reverse_gate_index := reverse_gate_y * reverse_size.x + reverse_gate_x
 		check(reverse_walk[reverse_gate_index] == 1, "%s reverse field connects the Gate approach to the Goblin Spawn with unit clearance" % path)
-		var field: Dictionary = FlowField.build(layout, false, geometry)
+		if posts != null:
+			for post in posts.get_children():
+				var post_marker := post as Node2D
+				if post_marker != null:
+					var post_x := clampi(int(post_marker.position.x / FlowField.CELL), 0, reverse_size.x - 1)
+					var post_y := clampi(int(post_marker.position.y / FlowField.CELL), 0, reverse_size.y - 1)
+					check(reverse_walk[post_y * reverse_size.x + post_x] == 1, "%s can route between Spawn and defense pocket %s" % [path, post.name])
+		var max_unit_radius := Units.max_collision_radius()
+		var field: Dictionary = FlowField.build(layout, false, geometry, Vector2.INF, true, Vector2.INF, PackedInt32Array(), [], 0.0, max_unit_radius)
 		var size: Vector2i = field.size
 		var walk: PackedByteArray = field.walk
 		var dirs: PackedVector2Array = field.dirs
@@ -506,10 +537,10 @@ func _test_flow_field() -> void:
 		check(walk[spawn_index] == 1 and dirs[spawn_index].length() > 0.9, "%s has a flow at the spawn" % path)
 		# A rally field is a full flow field toward an off-path banner point.
 		var goal: Vector2 = spawn + Vector2(80, 40)
-		var rally: Dictionary = FlowField.build(layout, false, geometry, goal)
+		var rally: Dictionary = FlowField.build(layout, false, geometry, goal, true, Vector2.INF, PackedInt32Array(), [], 0.0, max_unit_radius)
 		var rally_dirs: PackedVector2Array = rally.dirs
 		check(rally_dirs.size() == dirs.size() and rally_dirs[spawn_index].length() > 0.9, "%s builds a rally flow field toward a point" % path)
-		var blocked: Dictionary = FlowField.build(layout, true, geometry)
+		var blocked: Dictionary = FlowField.build(layout, true, geometry, Vector2.INF, true, Vector2.INF, PackedInt32Array(), [], 0.0, max_unit_radius)
 		var blocked_walk: PackedByteArray = blocked.walk
 		check(blocked_walk.size() == walk.size(), "%s blocked field has the same size" % path)
 		root.remove_child(map)

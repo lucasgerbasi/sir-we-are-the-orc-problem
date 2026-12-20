@@ -3,6 +3,7 @@ extends Node
 const Flow = preload("res://FlowField.gd")
 const Layout = preload("res://MapLayout.gd")
 const Geometry = preload("res://TerrainGeometry.gd")
+const Units = preload("res://Units.gd")
 const SAMPLE := 3.0
 const BALL_RADIUS := 4.5
 
@@ -46,13 +47,14 @@ func _ready() -> void:
 	block_radius = layout.block_radius
 	map_size = layout.map_size
 	var walls := layout.regions("Walls")
-	geometry.build(layout.regions("Roads"), walls, map_size)
+	geometry.build(layout.regions("Terrain"), walls, map_size)
 	if layout.has_method("set_navigation_geometry"):
 		layout.set_navigation_geometry(geometry)
-	open_field = Flow.build(layout, false, geometry, Vector2.INF, true)
-	blocked_field = Flow.build(layout, true, geometry, Vector2.INF, true)
-	open_spawn_dist = Flow.build(layout, false, geometry, spawn_position, true)["distance"]
-	blocked_spawn_dist = Flow.build(layout, true, geometry, spawn_position, true)["distance"]
+	var max_unit_radius := Units.max_collision_radius()
+	open_field = Flow.build(layout, false, geometry, Vector2.INF, true, Vector2.INF, PackedInt32Array(), [], 0.0, max_unit_radius)
+	blocked_field = Flow.build(layout, true, geometry, Vector2.INF, true, Vector2.INF, PackedInt32Array(), [], 0.0, max_unit_radius)
+	open_spawn_dist = Flow.build(layout, false, geometry, spawn_position, true, Vector2.INF, PackedInt32Array(), [], 0.0, max_unit_radius)["distance"]
+	blocked_spawn_dist = Flow.build(layout, true, geometry, spawn_position, true, Vector2.INF, PackedInt32Array(), [], 0.0, max_unit_radius)["distance"]
 	open_samples = _bake_samples(open_field)
 	blocked_samples = _bake_samples(blocked_field)
 	_apply_field(false)
@@ -158,7 +160,7 @@ func set_blocked(value: bool) -> void:
 		layout.set_debug_visible(true, blocked, field)
 
 func build_rally_field(goal: Vector2) -> void:
-	var source: Dictionary = Flow.build(layout, blocked, geometry, goal, true)
+	var source: Dictionary = Flow.build(layout, blocked, geometry, goal, true, Vector2.INF, PackedInt32Array(), [], 0.0, Units.max_collision_radius())
 	var sz: Vector2i = source["size"]
 	rally_samples = source["dirs"]
 	rally_walk = source["walk"]
@@ -172,7 +174,7 @@ func build_rally_field(goal: Vector2) -> void:
 
 func _build_commit_field(goal: Vector2) -> void:
 	var sdist: PackedInt32Array = blocked_spawn_dist if blocked else open_spawn_dist
-	var post_source: Dictionary = Flow.build(layout, blocked, geometry, Vector2.INF, true, goal, sdist)
+	var post_source: Dictionary = Flow.build(layout, blocked, geometry, Vector2.INF, true, goal, sdist, [], 0.0, Units.max_collision_radius())
 	var sz: Vector2i = post_source["size"]
 	commit_samples = post_source["dirs"]
 	commit_walk = post_source["walk"]

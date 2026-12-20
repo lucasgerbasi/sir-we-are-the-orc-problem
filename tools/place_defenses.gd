@@ -15,7 +15,7 @@ func _run() -> void:
 		await process_frame
 		var layout = map
 		var geometry := Geometry.new()
-		geometry.build(layout.regions("Roads"), layout.regions("Walls"), layout.map_size, false)
+		geometry.build(layout.regions("Terrain"), layout.regions("Walls"), layout.map_size, false)
 		var size := Vector2i(ceili(layout.map_size.x / CELL), ceili(layout.map_size.y / CELL))
 		var walk := PackedByteArray()
 		walk.resize(size.x * size.y)

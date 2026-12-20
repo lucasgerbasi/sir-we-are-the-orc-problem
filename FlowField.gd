@@ -8,7 +8,7 @@ const STEPS := [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 static func build(layout, blocked: bool, geometry = null, goal_override: Vector2 = Vector2.INF, equal_cost: bool = false, banner_point: Vector2 = Vector2.INF, spawn_dist: PackedInt32Array = PackedInt32Array(), extra_blockers: Array = [], extra_blocker_padding: float = 0.0, clearance_radius: float = 0.0) -> Dictionary:
 	if geometry == null:
 		geometry = Geometry.new()
-		geometry.build(layout.regions("Roads"), layout.regions("Walls"), layout.map_size, false)
+		geometry.build(layout.regions("Terrain"), layout.regions("Walls"), layout.map_size, false)
 	var size := Vector2i(ceili(layout.map_size.x / CELL), ceili(layout.map_size.y / CELL))
 	var total := size.x * size.y
 	var walk := PackedByteArray()
