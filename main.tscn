@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://c4wcp0sohy64y" path="res://Main.gd" id="1_main"]
 [ext_resource type="Script" uid="uid://bhp282lm71q08" path="res://NavigationField.gd" id="2_nav"]
 [ext_resource type="Script" uid="uid://bbgfjvdpbkb66" path="res://Blockage.gd" id="4_block"]
-[ext_resource type="Script" uid="uid://bu6e0la8uauv7" path="res://SwarmGPU.gd" id="5_swarm"]
+[ext_resource type="Script" uid="uid://jfdiao05rsts" path="res://SwarmGPU.gd" id="5_swarm"]
 [ext_resource type="PackedScene" uid="uid://cap0p0kopq2op" path="res://ui/HUD.tscn" id="6_hud"]
 [ext_resource type="Script" uid="uid://c3evp11ct5box" path="res://Gate.gd" id="7_gate"]
 [ext_resource type="Script" uid="uid://b8hsm7pj70glf" path="res://DefensesGPU.gd" id="7_vivmo"]
@@ -15,6 +15,7 @@
 [ext_resource type="PackedScene" uid="uid://bp0ng76w6pfew" path="res://ui/WarCamp.tscn" id="camp_scene"]
 [ext_resource type="Script" uid="uid://dkj4vhs2ecpvj" path="res://GoblinCorpses.gd" id="goblin_corpses"]
 [ext_resource type="Script" uid="uid://coua05ed2fktj" path="res://HumanArmy.gd" id="human_army"]
+[ext_resource type="Script" path="res://TelegraphManager.gd" id="telegraph_manager"]
 
 [node name="Main" type="Node2D" unique_id=1575342618]
 script = ExtResource("1_main")
@@ -53,6 +54,10 @@ script = ExtResource("11_fx")
 [node name="HumanArmy" type="MultiMeshInstance2D" parent="." unique_id=1981425244]
 z_index = 2
 script = ExtResource("human_army")
+
+[node name="Telegraphs" type="Node2D" parent="." unique_id=2083419715]
+z_index = 12
+script = ExtResource("telegraph_manager")
 
 [node name="Scrap" type="MultiMeshInstance2D" parent="." unique_id=2138733655]
 script = ExtResource("9_scrap")

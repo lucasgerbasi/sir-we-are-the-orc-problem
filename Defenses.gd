@@ -1,7 +1,6 @@
 extends Node2D
 
 const Nav = preload("res://NavigationField.gd")
-const SwarmType = preload("res://Swarm.gd")
 const Marker = preload("res://DefenseMarker.gd")
 
 const ARROW_SPEED := 560.0
@@ -15,7 +14,6 @@ const WARDEN_SWING_ARC := 1.35
 
 const SOLDIER_BLOCK_RADIUS := 9.0
 const SOLDIER_CONTACT_RADIUS := 24.0
-const SOLDIER_ENGAGE_RADIUS := 70.0
 const SOLDIER_MELEE_REACH := 24.0
 const SOLDIER_SWING_ARC := 1.15
 const SOLDIER_MAX_TARGETS := 3
@@ -64,7 +62,7 @@ signal defender_fallen(points: PackedVector2Array)
 signal defenders_damaged(amount: float, where: Vector2)
 
 @onready var navigation: Nav = $"../NavigationField"
-@onready var swarm: SwarmType = $"../Swarm"
+@onready var swarm: Variant = $"../Swarm"
 @onready var fx: Node2D = $FX
 
 var towers: Array[Dictionary] = []
@@ -76,6 +74,7 @@ var goblin_arrows: Array[Dictionary] = []
 var archer_wall_regions: Array = []
 var impacts: Array[Dictionary] = []
 var human_army: Node2D = null
+var telegraph_manager: Node = null
 
 var running := false
 var sim_ms := 0.0
@@ -96,6 +95,55 @@ func _ready() -> void:
 
 func set_human_army(army: Node2D) -> void:
 	human_army = army
+
+func set_telegraph_manager(manager: Node) -> void:
+	telegraph_manager = manager
+
+## Stable source IDs are shared by the CPU and GPU defense implementations.
+func get_telegraph_source_key(kind: String, index: int) -> String:
+	match kind.to_lower():
+		"tower":
+			return str(towers[index].get("source_key", "")) if index >= 0 and index < towers.size() else ""
+		"warden":
+			return str(wardens[index].get("source_key", "")) if index >= 0 and index < wardens.size() else ""
+		"soldier":
+			return str(soldiers[index].get("source_key", "")) if index >= 0 and index < soldiers.size() else ""
+	return ""
+
+func _interrupt_telegraph_source(defender: Dictionary, reason: String) -> void:
+	if telegraph_manager == null or not is_instance_valid(telegraph_manager):
+		return
+	var source_key := str(defender.get("source_key", ""))
+	if source_key.is_empty() or not telegraph_manager.has_method("interrupt_source"):
+		return
+	telegraph_manager.call("interrupt_source", source_key, reason)
+
+## Return the nearest living Archer Tower as a telegraph-capable caster.
+## `from_global` is usually the player's selected spell target.
+func nearest_tower_source(from_global: Vector2, max_range: float = INF) -> Dictionary:
+	var best_index := -1
+	var best_world := Vector2.INF
+	var safe_range: float = maxf(0.0, max_range)
+	var best_distance_sq: float = safe_range * safe_range
+	for index in range(towers.size()):
+		var tower: Dictionary = towers[index]
+		if not bool(tower.get("alive", false)) or float(tower.get("stun", 0.0)) > 0.0:
+			continue
+		var tower_position: Vector2 = tower.get("pos", Vector2.ZERO)
+		var tower_world: Vector2 = to_global(tower_position)
+		var distance_sq := from_global.distance_squared_to(tower_world)
+		if distance_sq <= best_distance_sq:
+			best_distance_sq = distance_sq
+			best_index = index
+			best_world = tower_world
+	if best_index < 0:
+		return {}
+	return {
+		"index": best_index,
+		"source_key": get_telegraph_source_key("tower", best_index),
+		"display_name": "ARCHER TOWER %d" % (best_index + 1),
+		"world_position": best_world,
+	}
 
 func _find_texture(names: Array[String]) -> Texture2D:
 	for base in names:
@@ -149,6 +197,7 @@ func configure(markers: Array) -> void:
 		var local_pos := to_local(marker.global_position)
 		if marker.kind == Marker.Kind.WARDEN:
 			wardens.append({
+				"source_key": "warden:%d" % wardens.size(),
 				"pos": to_local(navigation.relocate(marker.global_position)),
 				"reach": marker.radius,
 				"interval": maxf(0.2, marker.interval),
@@ -180,6 +229,7 @@ func configure(markers: Array) -> void:
 				var offset: Vector2 = SOLDIER_SLOT_OFFSETS[s % SOLDIER_SLOT_OFFSETS.size()]
 				var slot := to_local(navigation.relocate(rally + offset))
 				soldiers.append({
+					"source_key": "soldier:%d" % soldiers.size(),
 					"tower": tower_idx,
 					"home": to_local(rally),
 					"slot": slot,
@@ -205,6 +255,7 @@ func configure(markers: Array) -> void:
 				})
 		else:
 			towers.append({
+				"source_key": "tower:%d" % towers.size(),
 				"pos": local_pos,
 				"radius": marker.radius,
 				"interval": maxf(0.2, marker.interval),
@@ -270,7 +321,8 @@ func start_raid(range_scale: float = 1.0) -> void:
 		soldier.aim = Vector2.LEFT
 		soldier.scan_timer = 0.0
 		soldier.cached_target = Vector2.INF
-		soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, SOLDIER_ENGAGE_RADIUS)
+		# Soldiers remain physical blockers, but do not attract the regular horde.
+		soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, 0.0)
 	queue_redraw()
 
 func stop_raid() -> void:
@@ -343,8 +395,10 @@ func _hurt_tower(tower: Dictionary, amount: float, stun: float, fallen: PackedVe
 	var before := float(tower.health)
 	tower.health = maxf(0.0, before - amount)
 	if stun > 0.0 and float(tower.health) > 0.0:
+		_interrupt_telegraph_source(tower, "SOURCE INTERRUPTED")
 		tower.stun = maxf(float(tower.stun), stun)
 	if float(tower.health) <= 0.0:
+		_interrupt_telegraph_source(tower, "SOURCE DESTROYED")
 		tower.alive = false
 		tower.stun = 0.0
 		fallen.append(to_global(tower.pos))
@@ -357,8 +411,10 @@ func _hurt_warden(warden: Dictionary, amount: float, stun: float, fallen: Packed
 	warden.health = maxf(0.0, before - amount)
 	warden.flash = 0.2
 	if stun > 0.0 and float(warden.health) > 0.0:
+		_interrupt_telegraph_source(warden, "SOURCE INTERRUPTED")
 		warden.stun = maxf(float(warden.stun), stun)
 	if float(warden.health) <= 0.0:
+		_interrupt_telegraph_source(warden, "SOURCE DESTROYED")
 		warden.alive = false
 		warden.stun = 0.0
 		if int(warden.blocker_id) >= 0:
@@ -374,8 +430,10 @@ func _hurt_soldier(soldier: Dictionary, amount: float, stun: float, fallen: Pack
 	soldier.health = maxf(0.0, before - amount)
 	soldier.flash = 0.2
 	if stun > 0.0 and float(soldier.health) > 0.0:
+		_interrupt_telegraph_source(soldier, "SOURCE INTERRUPTED")
 		soldier.stun = maxf(float(soldier.stun), stun)
 	if float(soldier.health) <= 0.0:
+		_interrupt_telegraph_source(soldier, "SOURCE DESTROYED")
 		soldier.alive = false
 		soldier.stun = 0.0
 		soldier.respawn_timer = float(soldier.respawn_time)
@@ -685,7 +743,7 @@ func _update_towers(delta: float) -> void:
 		tower.time = minf(float(tower.time) + delta, float(tower.interval))
 		if float(tower.time) < float(tower.interval):
 			continue
-		var target_uid := swarm.nearest_uid_in_radius(origin, float(tower.radius) * range_multiplier)
+		var target_uid: int = swarm.nearest_uid_in_radius(origin, float(tower.radius) * range_multiplier)
 		if target_uid < 0:
 			if boss_in_range:
 				tower.time = 0.0
@@ -702,7 +760,7 @@ func _update_towers(delta: float) -> void:
 					"one_shot": false,
 				})
 			continue
-		var target := swarm.goblin_position(target_uid)
+		var target: Vector2 = swarm.goblin_position(target_uid)
 		tower.time = 0.0
 		tower.aim = (target - origin).normalized()
 		tower.recoil = 0.16
@@ -764,7 +822,7 @@ func _update_wardens(delta: float) -> void:
 			warden.time = minf(float(warden.time) + delta, float(warden.interval))
 			var swung := false
 			if float(warden.time) >= float(warden.interval):
-				var best_aim := swarm.best_arc_direction(center, reach, WARDEN_SWING_ARC, warden.aim)
+				var best_aim: Vector2 = swarm.best_arc_direction(center, reach, WARDEN_SWING_ARC, warden.aim)
 				if best_aim != Vector2.INF:
 					warden.aim = best_aim
 					if swarm.damage_arc(center, best_aim, reach, WARDEN_SWING_ARC, float(warden.damage), -1, bool(warden.one_shot), true) > 0:
@@ -773,21 +831,21 @@ func _update_wardens(delta: float) -> void:
 						knight_kills += swarm.last_deaths
 						swung = true
 				elif boss_in_reach:
-					var to_boss := swarm.warboss_pos - center
+					var to_boss: Vector2 = swarm.warboss_pos - center
 					if to_boss.length_squared() > 0.01:
 						warden.aim = to_boss.normalized()
 					warden.time = 0.0
 					warden.swing = 0.28
 					swung = true
 			if not swung and float(warden.swing) <= 0.0 and swarm.nearest_in_radius(center, reach) == Vector2.INF:
-				var approaching_uid := swarm.nearest_uid_in_radius(center, WARDEN_ENGAGE_RADIUS)
+				var approaching_uid: int = swarm.nearest_uid_in_radius(center, WARDEN_ENGAGE_RADIUS)
 				var approaching: Vector2 = swarm.goblin_position(approaching_uid) if approaching_uid >= 0 else Vector2.INF
 				if approaching != Vector2.INF and approaching.distance_squared_to(center) > 1.0:
 					warden.aim = (approaching - center).normalized()
 		warden.contact = float(warden.contact) + delta
 		if float(warden.contact) >= CONTACT_INTERVAL:
 			warden.contact = float(warden.contact) - CONTACT_INTERVAL
-			var incoming := swarm.combat_damage_in_radius(center, minf(reach, WARDEN_BLOCK_RADIUS + 18.0), CONTACT_MAX_HITS)
+			var incoming: float = swarm.combat_damage_in_radius(center, minf(reach, WARDEN_BLOCK_RADIUS + 18.0), CONTACT_MAX_HITS, false, true)
 			if incoming > 0:
 				defenders_damaged.emit(incoming, center)
 				warden.health = maxf(0.0, float(warden.health) - incoming)
@@ -815,7 +873,7 @@ func _update_soldiers(delta: float) -> void:
 				soldier.time = float(soldier.interval)
 				soldier.scan_timer = 0.0
 				soldier.cached_target = Vector2.INF
-				soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, SOLDIER_ENGAGE_RADIUS)
+				soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, 0.0)
 			continue
 
 		var home_global := to_global(soldier.home)
@@ -872,7 +930,7 @@ func _update_soldiers(delta: float) -> void:
 		soldier.contact = float(soldier.contact) + delta
 		if float(soldier.contact) >= CONTACT_INTERVAL:
 			soldier.contact = float(soldier.contact) - CONTACT_INTERVAL
-			var incoming := swarm.combat_damage_in_radius(pos_global, SOLDIER_CONTACT_RADIUS, SOLDIER_MAX_ATTACKERS)
+			var incoming: float = swarm.combat_damage_in_radius(pos_global, SOLDIER_CONTACT_RADIUS, SOLDIER_MAX_ATTACKERS, true)
 			if incoming > 0:
 				defenders_damaged.emit(incoming, pos_global)
 				soldier.health = maxf(0.0, float(soldier.health) - incoming)

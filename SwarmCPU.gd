@@ -58,6 +58,7 @@ signal exhausted
 signal fallen(points: PackedVector2Array)
 signal warboss_ended(fell: bool)
 signal kingdom_units_killed(unit_counts: Dictionary)
+signal victory_rush_ended(bonus_count: int)
 
 @onready var navigation: Nav = $"../NavigationField"
 @onready var defenses: Node = get_node_or_null("../Defenses")
@@ -176,6 +177,9 @@ var hide_bonus := 0
 var bite_bonus := 0
 var human_army
 var human_attack_cooldowns := PackedFloat32Array()
+var victory_rush_active := false
+var victory_rush_time := 0.0
+var victory_rush_bonus_count := 0
 
 func _ready() -> void:
 	rng.seed = 721
@@ -325,6 +329,9 @@ func _setup_renderer() -> void:
 
 func clear_swarm() -> void:
 	running = false
+	victory_rush_active = false
+	victory_rush_time = 0.0
+	victory_rush_bonus_count = 0
 	count = 0
 	spawned = 0
 	credit = 0.0
@@ -417,6 +424,9 @@ func start_raid(amount: int, speed_multiplier: float = 1.0, extra_health: int = 
 
 func stop_raid() -> void:
 	running = false
+	victory_rush_active = false
+	victory_rush_time = 0.0
+	victory_rush_bonus_count = 0
 	rush_time = 0.0
 	frenzy_time = 0.0
 	banner_time = 0.0
@@ -436,6 +446,29 @@ func activate_rush(duration: float, multiplier: float) -> void:
 func activate_frenzy(duration: float, multiplier: float) -> void:
 	frenzy_multiplier = maxf(1.0, multiplier)
 	frenzy_time = maxf(frenzy_time, duration)
+
+
+## Keeps the surviving horde moving briefly after the Gate falls, then signals
+## the same victory transition used by the GPU backend.
+func start_victory_rush(duration: float = 3.0) -> void:
+	if not running or victory_rush_active:
+		return
+	victory_rush_active = true
+	victory_rush_time = maxf(0.5, duration)
+	victory_rush_bonus_count = count
+
+func is_victory_rush_active() -> bool:
+	return victory_rush_active
+
+func _update_victory_rush(delta: float) -> void:
+	if not victory_rush_active:
+		return
+	victory_rush_time -= delta
+	if victory_rush_time <= 0.0:
+		victory_rush_active = false
+		victory_rush_time = 0.0
+		running = false
+		victory_rush_ended.emit(victory_rush_bonus_count)
 
 func place_banner(point: Vector2, duration: float, radius: float = 190.0) -> void:
 	if not running:
@@ -868,6 +901,13 @@ func _physics_process(delta: float) -> void:
 	var swarm_global := get_global_transform()
 	var swarm_identity := swarm_global.is_equal_approx(Transform2D.IDENTITY)
 	var human_running: bool = human_army != null and is_instance_valid(human_army) and human_army.running and human_army.count > 0
+	if human_running:
+		var has_human_combatant := false
+		for unit_index in range(count):
+			if (unit_traits[unit_index] & Units.TRAIT_ENGAGES_HUMANS) != 0:
+				has_human_combatant = true
+				break
+		human_running = has_human_combatant
 	var human_near := PackedByteArray()
 	var human_cols := 0
 	var human_rows := 0
@@ -936,7 +976,7 @@ func _physics_process(delta: float) -> void:
 				var m_d := int(smask[mini(mh - 1, my + 5) * mw + mx])
 				cushion_cache[i] = Vector2(float(m_r - m_l), float(m_d - m_u)) * wall_cushion
 			if has_blockers:
-				engage_cache[i] = nav.blocker_engage(p)
+				engage_cache[i] = nav.blocker_engage(p) if Units.can_engage_wardens(unit_types[i]) else Vector2.INF
 		else:
 			flow = flow_cache[i]
 
@@ -1044,7 +1084,7 @@ func _physics_process(delta: float) -> void:
 			redirected = true
 
 		var fighting_human := false
-		if human_running and not is_sapper:
+		if human_running and (unit_traits[i] & Units.TRAIT_ENGAGES_HUMANS) != 0:
 			if human_attack_cooldowns[i] > 0.0:
 				human_attack_cooldowns[i] = maxf(0.0, human_attack_cooldowns[i] - delta)
 			var hcx := clampi(int(p.x * human_cell_inv), 0, human_cols - 1)
@@ -1159,7 +1199,9 @@ func _physics_process(delta: float) -> void:
 		limit_scale = minf(1.0, limit_scale + 0.01)
 	if hits > 0 or damage > 0:
 		gate_hits.emit(damage, maxi(1, hits))
-	if running and spawned == target and count == 0:
+	if victory_rush_active:
+		_update_victory_rush(delta)
+	if running and spawned == target and count == 0 and not victory_rush_active:
 		running = false
 		multimesh.visible_instance_count = 0
 		if tank_multimesh != null:
@@ -1705,7 +1747,56 @@ func count_in_radius(center: Vector2, radius: float) -> int:
 			total += 1
 	return total
 
-func combat_damage_in_radius(center: Vector2, radius: float, max_attackers: int) -> float:
+## Select the densest local group, then lead it using its current average
+## simulation velocity. The same API exists on SwarmGPU so gameplay decisions
+## do not differ by renderer.
+func predict_dense_cluster(lead_seconds: float, search_radius: float = 104.0, sample_budget: int = 32) -> Dictionary:
+	if not running or count <= 0:
+		return {}
+	var safe_radius := maxf(24.0, search_radius)
+	var stride := maxi(1, ceili(float(count) / float(maxi(1, sample_budget))))
+	var best_center := Vector2.INF
+	var best_density := 0
+	for i in range(0, count, stride):
+		var candidate := positions[i]
+		var density := count_in_radius(candidate, safe_radius)
+		if density > best_density:
+			best_density = density
+			best_center = candidate
+	if best_center == Vector2.INF or best_density <= 0:
+		return {}
+	var radius_sq := safe_radius * safe_radius
+	var position_sum := Vector2.ZERO
+	var velocity_sum := Vector2.ZERO
+	var members := 0
+	for i in range(count):
+		if positions[i].distance_squared_to(best_center) > radius_sq:
+			continue
+		position_sum += positions[i]
+		velocity_sum += velocities[i]
+		members += 1
+	if members <= 0:
+		return {}
+	var current_center := position_sum / float(members)
+	var average_velocity := (velocity_sum / float(members)).limit_length(132.0)
+	var lead := clampf(lead_seconds, 0.0, 3.0)
+	var predicted := current_center + average_velocity * lead
+	predicted.x = clampf(predicted.x, 0.0, navigation.map_size.x - 1.0)
+	predicted.y = clampf(predicted.y, 0.0, navigation.map_size.y - 1.0)
+	return {
+		"position": predicted,
+		"current_position": current_center,
+		"velocity": average_velocity,
+		"count": members,
+	}
+
+## Area damage from Kingdom spells awards Royal Favor for resulting kills.
+func apply_kingdom_area_damage(center: Vector2, radius: float, damage: float) -> int:
+	return damage_area(center, radius, damage, false, true)
+
+func combat_damage_in_radius(center: Vector2, radius: float, max_attackers: int, human_only: bool = false, warden_only: bool = false) -> float:
+	if max_attackers <= 0:
+		return 0.0
 	var total := 0.0
 	var hits := 0
 	var r2 := radius * radius
@@ -1719,7 +1810,7 @@ func combat_damage_in_radius(center: Vector2, radius: float, max_attackers: int)
 			for hx in range(x0, x1 + 1):
 				var i := hash_heads[hy * hash_cols + hx]
 				while i >= 0:
-					if center.distance_squared_to(positions[i]) <= r2:
+					if (not human_only or (unit_traits[i] & Units.TRAIT_ENGAGES_HUMANS) != 0) and (not warden_only or (unit_traits[i] & Units.TRAIT_ENGAGES_WARDENS) != 0) and combat_damages[i] > 0.0 and center.distance_squared_to(positions[i]) <= r2:
 						total += combat_damages[i] * frenzy
 						hits += 1
 						if hits >= max_attackers:
@@ -1727,11 +1818,12 @@ func combat_damage_in_radius(center: Vector2, radius: float, max_attackers: int)
 					i = hash_next[i]
 		return total
 	for i in range(count):
-		if center.distance_squared_to(positions[i]) <= r2:
-			total += combat_damages[i] * frenzy
-			hits += 1
-			if hits >= max_attackers:
-				break
+		if (human_only and (unit_traits[i] & Units.TRAIT_ENGAGES_HUMANS) == 0) or (warden_only and (unit_traits[i] & Units.TRAIT_ENGAGES_WARDENS) == 0) or combat_damages[i] <= 0.0 or center.distance_squared_to(positions[i]) > r2:
+			continue
+		total += combat_damages[i] * frenzy
+		hits += 1
+		if hits >= max_attackers:
+			break
 	return total
 
 func _frenzy_scale() -> float:

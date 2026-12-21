@@ -5,10 +5,10 @@ enum RaidPhase { READY, ACTIVE, VICTORY, DEFEAT }
 const Progress = preload("res://Progression.gd")
 const Abilities = preload("res://Abilities.gd")
 const Nav = preload("res://NavigationField.gd")
-const SwarmType = preload("res://SwarmGPU.gd")
+const SwarmCPUType = preload("res://SwarmCPU.gd")
+const DefensesCPUType = preload("res://Defenses.gd")
 const HudType = preload("res://HUD.gd")
 const GateType = preload("res://Gate.gd")
-const DefenseType = preload("res://DefensesGPU.gd")
 const ScrapType = preload("res://Scrap.gd")
 const BloodType = preload("res://BloodStains.gd")
 const CampType = preload("res://WarCamp.gd")
@@ -16,11 +16,14 @@ const CameraType = preload("res://CameraRig.gd")
 const KingdomDirectorScript = preload("res://KingdomDirector.gd")
 const HumanArmyScript = preload("res://HumanArmy.gd")
 const HumanUnits = preload("res://HumanUnits.gd")
+const TelegraphManagerType = preload("res://TelegraphManager.gd")
 
 const VICTORY_RUSH_DURATION := 3.0
+const KINGDOM_SPELL_SCAN_INTERVAL := 0.4
 const VICTORY_RUSH_SCRAP_PER_GOBLIN := 0.25
 
 @export var save_progress := true
+@export_enum("Auto", "GPU Compute", "CPU MultiMesh") var swarm_backend := 0
 @export var start_level := -1
 
 var progress := Progress.new()
@@ -43,12 +46,15 @@ var kingdom_status_time := 0.0
 var victory_pending := false
 var victory_bonus_scrap := 0
 var victory_bonus_goblins := 0
+var kingdom_spell_scan_timer := 0.0
+var kingdom_arrow_rain_plan: Dictionary = {}
+var pending_kingdom_impacts: Array[Dictionary] = []
 
 @onready var navigation: Nav = $NavigationField
 @onready var gate: GateType = $Gate
 @onready var blockage: Node2D = $Blockage
-@onready var defenses: DefenseType = $Defenses
-@onready var swarm: SwarmType = $Swarm
+@onready var defenses: Variant = $Defenses
+@onready var swarm: Variant = $Swarm
 @onready var human_army: HumanArmyScript = $HumanArmy
 @onready var loot: ScrapType = $Scrap
 @onready var hud: HudType = $Interface/HUD
@@ -57,8 +63,10 @@ var victory_bonus_goblins := 0
 @onready var corpses: Node = $GoblinCorpses
 @onready var camera: CameraType = $CameraRig
 @onready var entrance: Node2D = $CampEntrance
+@onready var telegraphs: TelegraphManagerType = $Telegraphs
 
 func _enter_tree() -> void:
+	_configure_swarm_backend()
 	progress.load_state(save_progress)
 	# Runtime ProjectSettings carry the cheat across campaign scene reloads,
 	# without writing the toggle into the player's project or save file.
@@ -72,6 +80,27 @@ func _enter_tree() -> void:
 	add_child(map)
 	move_child(map, 0)
 
+
+func _configure_swarm_backend() -> void:
+	# Godot exposes a RenderingDevice for the Forward+/Mobile renderers.
+	# Compatibility and other non-compute configurations use the CPU swarm.
+	var rendering_device_available := RenderingServer.get_rendering_device() != null
+	var force_cpu := swarm_backend == 2
+	var use_cpu := force_cpu or not rendering_device_available
+	if use_cpu:
+		var swarm_node := get_node_or_null("Swarm")
+		var defenses_node := get_node_or_null("Defenses")
+		if swarm_node != null:
+			swarm_node.set_script(SwarmCPUType)
+		if defenses_node != null:
+			defenses_node.set_script(DefensesCPUType)
+		if not rendering_device_available and swarm_backend == 1:
+			push_warning("GPU compute was requested but no RenderingDevice is available; using the CPU MultiMesh swarm.")
+		elif not rendering_device_available and swarm_backend == 0:
+			print("RenderingDevice unavailable; using CPU MultiMesh swarm fallback.")
+	else:
+		print("Using GPU compute swarm.")
+
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#10140f"))
 	kingdom = KingdomDirectorScript.new()
@@ -82,6 +111,9 @@ func _ready() -> void:
 	swarm.kingdom_units_killed.connect(kingdom.award_kills)
 	human_army.configure(navigation, swarm, defenses)
 	defenses.set_human_army(human_army)
+	defenses.set_telegraph_manager(telegraphs)
+	telegraphs.telegraph_cancelled.connect(_on_telegraph_cancelled)
+	telegraphs.telegraph_completed.connect(_on_telegraph_completed)
 	if corpses != null and corpses.has_method("configure"):
 		corpses.call("configure", navigation)
 	human_army.fallen.connect(blood.add_stains)
@@ -125,6 +157,7 @@ func _selected_unit_count() -> int:
 	return stress_target if stress_target > 0 else progress.selected_unit_count()
 
 func _prepare_raid() -> void:
+	telegraphs.stop_raid()
 	swarm.clear_swarm()
 	human_army.clear_army()
 	defenses.stop_raid()
@@ -145,6 +178,9 @@ func _prepare_raid() -> void:
 	kingdom_result_summary = ""
 	kingdom_status_label = "EARNED FROM KILLS"
 	kingdom_status_time = 0.0
+	kingdom_spell_scan_timer = 0.0
+	kingdom_arrow_rain_plan.clear()
+	pending_kingdom_impacts.clear()
 	victory_pending = false
 	victory_bonus_scrap = 0
 	victory_bonus_goblins = 0
@@ -163,6 +199,7 @@ func _start_raid() -> void:
 	raid_deployed = _selected_unit_count()
 	phase = RaidPhase.ACTIVE
 	kingdom.start_raid()
+	telegraphs.start_raid()
 	loot.start_raid()
 	defenses.start_raid(1.0)
 	var composition: Dictionary = {}
@@ -184,8 +221,11 @@ func _finish_raid(won: bool, reason: String) -> void:
 		var dispatch_total := 0
 		for dispatched_count in kingdom_stats.get("troops_dispatched", {}).values():
 			dispatch_total += int(dispatched_count)
-		kingdom_result_summary = "ROYAL FAVOR: +%d from kills  ·  %d spent  ·  %d remaining  ·  %d reinforcements" % [roundi(float(kingdom_stats.get("generated", 0.0))), roundi(float(kingdom_stats.get("spent", 0.0))), roundi(float(kingdom_stats.get("remaining", 0.0))), dispatch_total]
+		var arrow_rains := int(kingdom_stats.get("actions_used", {}).get("arrow_rain", 0))
+		kingdom_result_summary = "ROYAL FAVOR: +%d from kills  ·  %d spent  ·  %d remaining  ·  %d reinforcements  ·  %d Arrow Rains" % [roundi(float(kingdom_stats.get("generated", 0.0))), roundi(float(kingdom_stats.get("spent", 0.0))), roundi(float(kingdom_stats.get("remaining", 0.0))), dispatch_total, arrow_rains]
 	phase = RaidPhase.VICTORY if won else RaidPhase.DEFEAT
+	pending_kingdom_impacts.clear()
+	telegraphs.stop_raid()
 	camera.stop_follow()
 	camera.show_overview()
 	result_reason = reason
@@ -218,6 +258,121 @@ func _finish_raid(won: bool, reason: String) -> void:
 				result_reason += "   ·   Medal: %s" % ", ".join(names)
 		progress.save_state()
 	_refresh_hud()
+
+func _on_telegraph_cancelled(_telegraph_id: int, _source_key: String, _target_world: Vector2, _radius: float, _label: String, _reason: String) -> void:
+	if phase != RaidPhase.ACTIVE:
+		return
+	kingdom_status_label = "CAST INTERRUPTED"
+	kingdom_status_time = 1.8
+	if is_instance_valid(hud):
+		hud.set_royal_favor(kingdom.favor, kingdom.max_favor, kingdom_status_label)
+
+func _on_telegraph_completed(_telegraph_id: int, _source_key: String, target_world: Vector2, radius: float, label: String) -> void:
+	if phase != RaidPhase.ACTIVE or label != "ARROW RAIN":
+		return
+	telegraphs.show_arrow_rain_impact(target_world, radius)
+	pending_kingdom_impacts.append({
+		"target_world": target_world,
+		"radius": radius,
+		"remaining": KingdomDirectorScript.ARROW_RAIN_FALL_DELAY,
+	})
+	kingdom_status_label = "ARROWS INCOMING"
+	kingdom_status_time = 0.75
+	if is_instance_valid(hud):
+		hud.set_royal_favor(kingdom.favor, kingdom.max_favor, kingdom_status_label)
+
+func _resolve_arrow_rain(target_world: Vector2, radius: float) -> void:
+	if phase != RaidPhase.ACTIVE:
+		return
+	var target_local: Vector2 = swarm.to_local(target_world)
+	var affected: int = swarm.apply_kingdom_area_damage(target_local, radius, KingdomDirectorScript.ARROW_RAIN_DAMAGE)
+	kingdom_status_label = "ARROW RAIN: %d IN AREA" % affected
+	kingdom_status_time = 2.2
+	if is_instance_valid(hud):
+		hud.set_royal_favor(kingdom.favor, kingdom.max_favor, kingdom_status_label)
+
+func _process_pending_kingdom_impacts(delta: float) -> void:
+	for i in range(pending_kingdom_impacts.size() - 1, -1, -1):
+		var impact: Dictionary = pending_kingdom_impacts[i]
+		impact["remaining"] = float(impact.get("remaining", 0.0)) - delta
+		if float(impact.get("remaining", 0.0)) > 0.0:
+			continue
+		pending_kingdom_impacts.remove_at(i)
+		var target_world: Vector2 = impact.get("target_world", Vector2.ZERO)
+		var radius: float = float(impact.get("radius", KingdomDirectorScript.ARROW_RAIN_RADIUS))
+		_resolve_arrow_rain(target_world, radius)
+
+## The Kingdom aims at the densest predicted Goblin cluster, not its current
+## position. Both swarm backends implement the same prediction/damage methods.
+## Favor is reserved only while a valid tower and a worthwhile cluster exist.
+func _evaluate_kingdom_arrow_rain(delta: float) -> float:
+	kingdom_spell_scan_timer = maxf(0.0, kingdom_spell_scan_timer - maxf(0.0, delta))
+	if kingdom_spell_scan_timer <= 0.0:
+		kingdom_spell_scan_timer = KINGDOM_SPELL_SCAN_INTERVAL
+		kingdom_arrow_rain_plan.clear()
+		if phase == RaidPhase.ACTIVE and swarm.count >= KingdomDirectorScript.ARROW_RAIN_MIN_TARGETS:
+			var prediction: Dictionary = swarm.predict_dense_cluster(
+				KingdomDirectorScript.ARROW_RAIN_LEAD_SECONDS,
+				KingdomDirectorScript.ARROW_RAIN_CLUSTER_SCAN_RADIUS
+			)
+			if not prediction.is_empty() and int(prediction.get("count", 0)) >= KingdomDirectorScript.ARROW_RAIN_MIN_TARGETS:
+				var target_local: Vector2 = prediction.get("position", Vector2.INF)
+				if target_local != Vector2.INF:
+					var target_world: Vector2 = swarm.to_global(target_local)
+					var caster: Dictionary = defenses.nearest_tower_source(target_world)
+					if not caster.is_empty():
+						kingdom_arrow_rain_plan = {
+							"target_world": target_world,
+							"source_key": str(caster.get("source_key", "")),
+							"cluster_count": int(prediction.get("count", 0)),
+						}
+	if kingdom_arrow_rain_plan.is_empty():
+		return 0.0
+	if kingdom.is_action_ready("arrow_rain"):
+		# Refresh the prediction at cast time so the full windup + fall delay is
+		# still ahead of the target when the telegraph actually begins.
+		var fresh_prediction: Dictionary = swarm.predict_dense_cluster(
+			KingdomDirectorScript.ARROW_RAIN_LEAD_SECONDS,
+			KingdomDirectorScript.ARROW_RAIN_CLUSTER_SCAN_RADIUS
+		)
+		if fresh_prediction.is_empty() or int(fresh_prediction.get("count", 0)) < KingdomDirectorScript.ARROW_RAIN_MIN_TARGETS:
+			kingdom_arrow_rain_plan.clear()
+			return 0.0
+		var target_local: Vector2 = fresh_prediction.get("position", Vector2.INF)
+		if target_local == Vector2.INF:
+			kingdom_arrow_rain_plan.clear()
+			return 0.0
+		var target_world: Vector2 = swarm.to_global(target_local)
+		var current_caster: Dictionary = defenses.nearest_tower_source(target_world)
+		if current_caster.is_empty():
+			kingdom_arrow_rain_plan.clear()
+			return 0.0
+		var source_key := str(current_caster.get("source_key", ""))
+		var source_world: Vector2 = current_caster.get("world_position", Vector2.INF)
+		var source_label := str(current_caster.get("display_name", "ARCHER TOWER"))
+		var telegraph_id := telegraphs.begin_telegraph(
+			source_key,
+			target_world,
+			KingdomDirectorScript.ARROW_RAIN_WINDUP,
+			KingdomDirectorScript.ARROW_RAIN_RADIUS,
+			"ARROW RAIN",
+			source_world,
+			source_label
+		)
+		if telegraph_id >= 0:
+			if kingdom.try_use_action("arrow_rain"):
+				kingdom_status_label = "CASTING: %s" % source_label
+				kingdom_status_time = KingdomDirectorScript.ARROW_RAIN_WINDUP + 0.5
+				if is_instance_valid(hud):
+					hud.set_royal_favor(kingdom.favor, kingdom.max_favor, kingdom_status_label)
+				kingdom_arrow_rain_plan.clear()
+				return 0.0
+			telegraphs.cancel_telegraph(telegraph_id, "NOT FUNDED")
+	# Hold the spell's cost when it will become available soon, instead of
+	# buying a troop batch that drains the treasury just before a good cast.
+	if kingdom.cooldown_remaining("arrow_rain") <= KingdomDirectorScript.ARROW_RAIN_FAVOR_RESERVE_WINDOW:
+		return kingdom.action_cost("arrow_rain")
+	return 0.0
 
 func _on_kingdom_favor_changed(current: float, maximum: float, source_label: String) -> void:
 	kingdom_status_label = source_label
@@ -563,17 +718,20 @@ func _refresh_hud() -> void:
 
 func _process(delta: float) -> void:
 	if phase == RaidPhase.ACTIVE:
+		_process_pending_kingdom_impacts(delta)
 		raid_elapsed += delta
 		if kingdom_status_time > 0.0:
 			kingdom_status_time = maxf(0.0, kingdom_status_time - delta)
 			if kingdom_status_time <= 0.0:
 				kingdom_status_label = "EARNED FROM KILLS"
+		var favor_reserve := _evaluate_kingdom_arrow_rain(delta)
 		var dispatch_plan: Dictionary = kingdom.evaluate_dispatch(
 			human_army.count_unit_type(HumanUnits.LEVY),
 			human_army.count_unit_type(HumanUnits.MEN_AT_ARMS),
 			human_army.active_count(),
 			swarm.count,
-			delta
+			delta,
+			favor_reserve
 		)
 		if not dispatch_plan.is_empty():
 			_attempt_kingdom_dispatch(dispatch_plan)

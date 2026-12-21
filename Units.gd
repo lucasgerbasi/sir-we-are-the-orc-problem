@@ -19,6 +19,8 @@ const TRAIT_SEEKS_DEFENDERS := 1 << 2
 const TRAIT_TAUNTS_DEFENDERS := 1 << 3
 const TRAIT_ARMORED := 1 << 4
 const TRAIT_RANGED_SIEGE := 1 << 5
+const TRAIT_ENGAGES_HUMANS := 1 << 6
+const TRAIT_ENGAGES_WARDENS := 1 << 7
 
 ## Unit definitions are authored here, then resolved once at spawn time.
 ## Runtime simulation reads cached values from Swarm's packed arrays, not this table.
@@ -54,7 +56,7 @@ const DEFINITIONS := {
 		"move_speed_max": 86.0,
 		"collision_radius": 8.0,
 		"aggro_weight": 12.0,
-		"traits": TRAIT_TAUNTS_DEFENDERS | TRAIT_ARMORED,
+		"traits": TRAIT_TAUNTS_DEFENDERS | TRAIT_ARMORED | TRAIT_ENGAGES_HUMANS | TRAIT_ENGAGES_WARDENS,
 		"visual_id": VISUAL_TANK_ORC,
 		"visual_scale": 1.50,
 		"unlock_id": "tank_orc",
@@ -90,7 +92,7 @@ const DEFINITIONS := {
 		"move_speed_max": 96.0,
 		"collision_radius": 5.5,
 		"aggro_weight": 0.65,
-		"traits": TRAIT_RANGED_SIEGE,
+		"traits": TRAIT_RANGED_SIEGE | TRAIT_ENGAGES_HUMANS,
 		"visual_id": VISUAL_GOBLIN_ARCHER,
 		"visual_scale": 1.12,
 		"unlock_id": "goblin_archer",
@@ -121,3 +123,11 @@ static func max_collision_radius() -> float:
 		var definition: Dictionary = DEFINITIONS[unit_id]
 		maximum = maxf(maximum, float(definition.get("collision_radius", 5.5)))
 	return maximum
+
+static func can_engage_humans(unit_id: int) -> bool:
+	var definition: Dictionary = get_definition(unit_id)
+	return (int(definition.get("traits", TRAIT_NONE)) & TRAIT_ENGAGES_HUMANS) != 0
+
+static func can_engage_wardens(unit_id: int) -> bool:
+	var definition: Dictionary = get_definition(unit_id)
+	return (int(definition.get("traits", TRAIT_NONE)) & TRAIT_ENGAGES_WARDENS) != 0

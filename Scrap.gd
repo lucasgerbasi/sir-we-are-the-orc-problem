@@ -1,6 +1,5 @@
 extends MultiMeshInstance2D
 
-const SwarmType = preload("res://SwarmGPU.gd")
 const CAPACITY := 4000
 const VISUAL_CAP := 400
 const HASH_SIZE := 48.0
@@ -9,7 +8,7 @@ const PICKUP_RADIUS := 8.0
 const CELL_SAMPLE_LIMIT := 6
 
 signal collected(amount: int)
-@onready var swarm: SwarmType = $"../Swarm"
+@onready var swarm: Variant = $"../Swarm"
 
 var hash_cols := 0
 var hash_rows := 0
@@ -30,7 +29,7 @@ func _ready() -> void:
 	hash_cols = ceili(swarm.navigation.map_size.x / HASH_SIZE)
 	hash_rows = ceili(swarm.navigation.map_size.y / HASH_SIZE)
 	heads.resize(hash_cols * hash_rows)
-	links.resize(SwarmType.MAX_GOBLINS)
+	links.resize(CAPACITY)
 	buffer.resize(CAPACITY * 8)
 	for i in range(CAPACITY):
 		buffer[i * 8] = 1.0
@@ -110,7 +109,7 @@ func _physics_process(delta: float) -> void:
 			var hr := hash_rows
 			var inv := 1.0 / HASH_SIZE
 			for a in range(swarm.count):
-				var sp := swarm.positions[a]
+				var sp: Vector2 = swarm.positions[a]
 				var h := clampi(int(sp.y * inv), 0, hr - 1) * hc + clampi(int(sp.x * inv), 0, hc - 1)
 				links[a] = heads[h]
 				heads[h] = a
@@ -128,7 +127,7 @@ func _physics_process(delta: float) -> void:
 				var center_a := heads[hy * hash_cols + hx]
 				var seen := 0
 				while center_a >= 0 and seen < CELL_SAMPLE_LIMIT:
-					var q := swarm.positions[center_a]
+					var q: Vector2 = swarm.positions[center_a]
 					var d := p.distance_squared_to(q)
 					if d < best:
 						best = d
@@ -146,7 +145,7 @@ func _physics_process(delta: float) -> void:
 							var a := heads[y * hash_cols + x]
 							var s := 0
 							while a >= 0 and s < CELL_SAMPLE_LIMIT:
-								var q := swarm.positions[a]
+								var q: Vector2 = swarm.positions[a]
 								var d := p.distance_squared_to(q)
 								if d < best:
 									best = d

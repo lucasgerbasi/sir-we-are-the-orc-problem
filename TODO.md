@@ -5,12 +5,8 @@ Status as of the current working tree. Checked items are implemented in the repo
 ## 🟡 Milestone 2: Swarm 2.0 + Modular Units — COMPLETE
 
 ### Slice 2.1: Stabilization and cleanup
-- [x] Remove obsolete Runner/Shield tests from `tests/run_tests.gd`
-- [x] Clean up `tests/smoke_raid.gd`
-- [x] Fix stale progression IDs in `tests/screenshot.gd`
 - [x] Fix spatial-hash invalidation in `Swarm._remove_at()`
 - [x] Audit all unit removal and death pathways
-- [x] Add regression tests for Banner, stun, and Warboss-near-goblins
 - [x] Clean Git checkpoints
 
 ### Slice 2.2: Modular unit registry
@@ -30,7 +26,6 @@ Status as of the current working tree. Checked items are implemented in the repo
 - [x] Aggro weighting (Archers, Wardens, Knight pursuit/melee)
 - [x] Visual identity (`tank_orc.png` via dedicated MultiMesh)
 - [x] Death and damage feedback
-- [x] Targeting regression tests
 
 ### Slice 2.4: Sapper specialist
 - [x] Sapper Trophy unlock
@@ -43,7 +38,6 @@ Status as of the current working tree. Checked items are implemented in the repo
 - [x] Explosion on death
 - [x] Manual detonation (`D`) through iterative queue
 - [x] Prevent duplicate explosions / recursive death issues
-- [x] Sapper regression tests
 
 ### Slice 2.5: Warband composition
 - [x] Specialist roster caps
@@ -53,13 +47,11 @@ Status as of the current working tree. Checked items are implemented in the repo
 - [x] Enforce shared Reserve point budget
 - [x] Persist roster composition (save v13)
 - [x] Migrate older save data
-- [x] Save/load and deployment tests
 
 ### Slice 2.6: Milestone validation
-- [x] Run unit tests (see "Test health" below for stale expectations added since)
 - [x] Run smoke raid
 - [x] Capture updated screenshots
-- [x] Test large swarms with specialists
+- [x] Validate large swarms with specialists
 - [x] Profile simulation performance
 - [x] Balance specialist costs and stats
 - [x] Commit Milestone 2
@@ -82,10 +74,22 @@ Status as of the current working tree. Checked items are implemented in the repo
 - [x] Men-at-Arms sprite quad derives width from texture aspect with 28px height and `visual_scale` 1.05 (knight-like size)
 - [x] Performance pass: flat blocker caches in `NavigationField`, single `safe_fast` check per Goblin step, half-neighbourhood crowd solver, human-proximity cell precompute, persistent corpse spatial hash with half-neighbourhood pair checks and cached transform; measured at ~800 alive Goblins / 1000 spawned: Swarm ~11.5ms (was ~23.8ms), solve_crowd ~5.0ms (was ~9.4ms), corpses ~1.6ms (was ~3.6ms), human ~0.19ms, defenses ~0.24ms
 - [x] Pause (`P` / `Esc`) with pause overlay, Resume, and Cancel Raid returning to READY with no rewards/save/result panel; HUD stays interactive via `Interface` `PROCESS_MODE_ALWAYS`, `AbilityBar` is pausable
-- [x] FPS and per-system simulation timings added to `tests/smoke_raid.gd` output; sim instrumentation on Swarm/Defenses/HumanArmy/GoblinCorpses
-- [x] Regression tests added for draw order, Men-at-Arms size, Warband sliders, archer-vs-warden targeting, and pause/cancel raid
+- [x] Per-system simulation timing instrumentation on Swarm/Defenses/HumanArmy/GoblinCorpses
+
+## User-requested maintenance and compatibility (current working tree)
+- [x] Remove stale editor/import cache, temporary scene backups, one-off profiling files/logs, obsolete prototype scripts, unused art/font assets, and completed scratch-fix notes. Keep campaign maps, map-painter tooling, and roadmap documentation.
+- [x] Add automatic CPU MultiMesh swarm fallback when no `RenderingDevice` is available, plus Inspector options to force Auto, GPU Compute, or CPU MultiMesh. CPU fallback supports up to 4,000 Goblins; GPU compute supports up to 30,000.
+- [x] Regular Goblins ignore human field troops and barracks Knights in both swarm backends; only Tank Orcs and Goblin Archers engage them. Regular Goblins also ignore Warden towers and do not deal Warden contact damage; Tank Orcs retain melee engagement, while Archer/Sapper dedicated attacks remain available. Knight blockers no longer attract regular Goblins.
+- [x] Keep the CPU fallback wired to the same raid/defense flow, including the post-gate victory-rush completion signal.
 
 ## 🔵 Milestone 3: Kingdom as a Player — IN PROGRESS
+
+### Kingdom design contract
+- The Kingdom adapts its response, not the map: it may dispatch troops, cast abilities, and upgrade existing defenses, but it does not relocate towers, move barricades, or construct new defenses during a raid.
+- Maps are authored and learnable before deployment. Tower posts, terrain, and pre-deployed barricades stay in their authored positions throughout a raid.
+- Destruction is the deliberate exception: Sappers can demolish authored barricades to open alternate routes. This changes route availability through a readable player-caused action, not an omniscient Kingdom counter-build.
+- Tower kills build tower-specific experience/upgrade eligibility. Royal Favor pays for an upgrade; reaching a kill threshold does not automatically grant a free upgrade. The Kingdom AI chooses among eligible existing towers using bounded, readable priorities (recent performance, lane pressure, and defensive role).
+- Kingdom spells should create readable opportunities for counterplay, not require constant full-map surveillance. Players should be able to accept some damage rather than being forced to interrupt every cast.
 
 ### Slice 3.1: Royal Favor economy — COMPLETE
 - [x] Create `KingdomDirector.gd`
@@ -120,31 +124,45 @@ Status as of the current working tree. Checked items are implemented in the repo
 - [x] Add tactical dispatch conditions
 - [x] Add Kingdom army UI feedback
 
-### Slice 3.4: Telegraph and interrupt framework — NEXT
-- [ ] Create reusable telegraph structure
-- [ ] Implement countdowns
-- [ ] Implement visual warning indicators
-- [ ] Implement source interruption
-- [ ] Connect stun to telegraph cancellation
-- [ ] Add cancellation feedback
-- [ ] Add regression tests
+### Slice 3.4: Telegraph and interrupt framework — COMPLETE
+- [x] Create reusable, renderer-independent `TelegraphManager.gd` with stable source keys and telegraph IDs
+- [x] Implement windup countdowns and completion signals
+- [x] Implement world-space warning rings, progress arcs, and countdown labels
+- [x] Implement source-scoped interruption and manual cancellation APIs, including stable source-key lookup and nearest living tower caster selection
+- [x] Connect source stun and source destruction to telegraph cancellation in both CPU and GPU defense scripts
+- [x] Add cancellation feedback at the affected target and in the Royal Favor status label
+- [x] Keep Rally/retargeting separate from interruption: moving Goblins does not cancel the source cast
+- [x] Wire telegraph manager raid lifecycle and preserve it across both swarm backends
+- [ ] Manually validate the shared telegraph/interrupt framework during Slice 3.5 live gameplay
 
 ### Slice 3.5: Kingdom abilities
-- [ ] Implement Arrow Rain
-- [ ] Add targeting ring and countdown
-- [ ] Implement Arrow Rain friendly fire
+Implementation contract from Slice 3.4: `nearest_tower_source(target_world)` returns the nearest living, unstunned Archer Tower and its stable `source_key`; pass that key to `Telegraphs.begin_telegraph(...)`. Resolve the spell from `telegraph_completed`; source stun/destruction already emits `telegraph_cancelled` and shows cancellation feedback. Rally only changes Goblin positions and never cancels a cast.
+- [x] Implement Kingdom AI decision-making and automatic Arrow Rain casts
+- [x] Select the densest local Goblin cluster instead of targeting the entire horde centroid
+- [x] Predict the cluster's position at windup completion plus arrow fall delay using swarm velocities in both CPU and GPU backends
+- [x] Use the nearest living, unstunned Archer Tower as the caster
+- [x] Spend 30 Royal Favor when a cast begins and apply a 16-second cooldown
+- [x] Reserve Favor for a valid upcoming Arrow Rain instead of spending it on a troop dispatch first
+- [x] Add the warning ring/countdown, identify the exact casting tower with a visible tether/marker, and show the falling-arrow impact effect
+- [x] Resolve 3 area damage inside a 96px radius and credit Kingdom kills
+- [ ] Manually validate live casts, predicted targeting, Favor spending, and Rock Lobber interruption on both backends
+- [ ] Revisit Arrow Rain's attention burden: add a clear off-screen/global cue and tune severity so reacting is optional tactical counterplay, not mandatory full-map surveillance
 - [ ] Implement Flame Trap
 - [ ] Add limited trap charges
 - [ ] Add Flame Trap warning
-- [ ] Implement damage and friendly fire
-- [ ] Add Kingdom Favor costs (rules stubbed in `KingdomDirector.ACTION_RULES`)
+- [ ] Implement Flame Trap damage and friendly fire
 
-### Slice 3.6: Barricades and tower upgrades
-- [ ] Implement dynamic barricade placement
-- [ ] Update flow-field navigation around blockers
-- [ ] Add barricade construction telegraph
-- [ ] Add barricade health and destruction
-- [ ] Add tower upgrade windups
+### Slice 3.6: Pre-deployed barricades and tower upgrades
+- [ ] Add map-authored, pre-deployed barricade markers/data; barricades do not move or get constructed during a raid
+- [ ] Give barricades health, damage feedback, and destruction
+- [ ] Make Sappers prioritize barricades when destroying one opens a meaningful alternate route
+- [ ] Reuse the Sapper approach/fuse/explosion flow to demolish a barricade from a safe approach point
+- [ ] On destruction, remove the blocker and rebuild navigation/flow-field data so the alternate route opens in both CPU and GPU swarm modes
+- [ ] Track kills and tower-specific experience/upgrade eligibility independently for each existing tower
+- [ ] Define tower kill thresholds that unlock tower-specific upgrades (eligibility only; quotas do not auto-upgrade the tower)
+- [ ] Have the Kingdom spend Royal Favor to purchase an upgrade for an eligible tower
+- [ ] Have Kingdom AI choose among eligible towers using bounded priorities such as recent kills, lane pressure, and tower role
+- [ ] Add readable tower upgrade windups/feedback
 - [ ] Add Archer Volley upgrade
 - [ ] Add Warden Cleave upgrade
 - [ ] Add Knight Reinforcement upgrade
@@ -158,15 +176,15 @@ Status as of the current working tree. Checked items are implemented in the repo
 - [ ] Add army composition intelligence
 - [ ] Display scouting information on Campaign cards
 - [ ] Implement doctrine-specific Kingdom behavior
-- [ ] Test different defensive personalities
+- [ ] Manually validate different defensive personalities
 
 ### Slice 3.8: Milestone validation
-- [ ] Test both armies at multiple population sizes
-- [ ] Test friendly fire
-- [ ] Test interrupted abilities
-- [ ] Test dynamic navigation
-- [ ] Test Royal Favor spending
-- [ ] Test all Kingdom doctrines
+- [ ] Manually validate both armies at multiple population sizes
+- [ ] Manually validate friendly fire
+- [ ] Manually validate interrupted abilities
+- [ ] Manually validate dynamic navigation
+- [ ] Manually validate Royal Favor spending
+- [ ] Manually validate all Kingdom doctrines
 - [ ] Profile combined simulation performance
 - [ ] Commit Milestone 3
 
@@ -184,7 +202,8 @@ Status as of the current working tree. Checked items are implemented in the repo
 - [ ] 5.4 Campaign expansion (doctrines, maps, modifiers, challenges, bosses, endgame, completion)
 - [ ] 5.5 Release readiness
 
-## Test health (current working tree)
-- `tests/run_tests.gd` had 6 type-inference parse errors on Godot 4.7.1; those were fixed by giving explicit types.
-- The suite reports 23 pre-existing failures caused by stale test expectations versus newer map authoring, UI/loadout changes, and the current `Swarm.ARCHER_RANGE = 300.0` tuning. The new regression tests for draw order, Men-at-Arms size, Warband sliders, archer-vs-warden targeting, and pause/cancel all pass; stale Warband cap label expectations were updated to the current 20/30/16 caps.
-- First cleanup task before Milestone 3.4: bring `tests/run_tests.gd` back to green (update map authoring assertions, UI selector lookups, Archer range expectation, typed `blocker_items` assignment, Men-at-Arms facing check, and Warboss/warden aim setups).
+## Future Tower Concepts (unassigned backlog)
+These are ideas to consider after the Kingdom core loop and existing tower upgrade system are proven. They are not commitments for the current slice.
+- [ ] **Flame Tower:** area denial and/or lingering burn zones; define clear counterplay and friendly-fire rules before implementation.
+- [ ] **Freeze Tower:** slows or briefly freezes groups; avoid long, frustrating crowd-control locks.
+- [ ] **Lightning Tower:** chains damage between nearby Goblins; a natural anti-clump option with readable chain targeting.

@@ -8,13 +8,12 @@
 
 config_version=5
 
-"ï»¿config_version"=5
 
 [application]
 
 config/name="Sir, we ARE the Orc Problem"
 run/main_scene="uid://biitetfa6dq3h"
-config/features=PackedStringArray("4.7", "Forward Plus")
+config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
 
 [display]
@@ -41,5 +40,4 @@ enabled=PackedStringArray("res://addons/terrain_lasso/plugin.cfg")
 [rendering]
 
 rendering_device/driver.windows="d3d12"
-renderer/rendering_method="forward_plus"
-renderer/rendering_method.mobile="mobile"
+rendering_device/fallback_to_opengl3=true

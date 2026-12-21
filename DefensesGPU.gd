@@ -15,7 +15,6 @@ const WARDEN_SWING_ARC := 1.35
 
 const SOLDIER_BLOCK_RADIUS := 9.0
 const SOLDIER_CONTACT_RADIUS := 24.0
-const SOLDIER_ENGAGE_RADIUS := 70.0
 const SOLDIER_MELEE_REACH := 24.0
 const SOLDIER_SWING_ARC := 1.15
 const SOLDIER_MAX_TARGETS := 3
@@ -76,6 +75,7 @@ var goblin_arrows: Array[Dictionary] = []
 var archer_wall_regions: Array = []
 var impacts: Array[Dictionary] = []
 var human_army: Node2D = null
+var telegraph_manager: Node = null
 
 var running := false
 var sim_ms := 0.0
@@ -100,6 +100,55 @@ func _ready() -> void:
 
 func set_human_army(army: Node2D) -> void:
 	human_army = army
+
+func set_telegraph_manager(manager: Node) -> void:
+	telegraph_manager = manager
+
+## Stable source IDs are shared by the CPU and GPU defense implementations.
+func get_telegraph_source_key(kind: String, index: int) -> String:
+	match kind.to_lower():
+		"tower":
+			return str(towers[index].get("source_key", "")) if index >= 0 and index < towers.size() else ""
+		"warden":
+			return str(wardens[index].get("source_key", "")) if index >= 0 and index < wardens.size() else ""
+		"soldier":
+			return str(soldiers[index].get("source_key", "")) if index >= 0 and index < soldiers.size() else ""
+	return ""
+
+func _interrupt_telegraph_source(defender: Dictionary, reason: String) -> void:
+	if telegraph_manager == null or not is_instance_valid(telegraph_manager):
+		return
+	var source_key := str(defender.get("source_key", ""))
+	if source_key.is_empty() or not telegraph_manager.has_method("interrupt_source"):
+		return
+	telegraph_manager.call("interrupt_source", source_key, reason)
+
+## Return the nearest living Archer Tower as a telegraph-capable caster.
+## `from_global` is usually the player's selected spell target.
+func nearest_tower_source(from_global: Vector2, max_range: float = INF) -> Dictionary:
+	var best_index := -1
+	var best_world := Vector2.INF
+	var safe_range: float = maxf(0.0, max_range)
+	var best_distance_sq: float = safe_range * safe_range
+	for index in range(towers.size()):
+		var tower: Dictionary = towers[index]
+		if not bool(tower.get("alive", false)) or float(tower.get("stun", 0.0)) > 0.0:
+			continue
+		var tower_position: Vector2 = tower.get("pos", Vector2.ZERO)
+		var tower_world: Vector2 = to_global(tower_position)
+		var distance_sq := from_global.distance_squared_to(tower_world)
+		if distance_sq <= best_distance_sq:
+			best_distance_sq = distance_sq
+			best_index = index
+			best_world = tower_world
+	if best_index < 0:
+		return {}
+	return {
+		"index": best_index,
+		"source_key": get_telegraph_source_key("tower", best_index),
+		"display_name": "ARCHER TOWER %d" % (best_index + 1),
+		"world_position": best_world,
+	}
 
 func _find_texture(names: Array[String]) -> Texture2D:
 	for base in names:
@@ -153,6 +202,7 @@ func configure(markers: Array) -> void:
 		var local_pos := to_local(marker.global_position)
 		if marker.kind == Marker.Kind.WARDEN:
 			wardens.append({
+				"source_key": "warden:%d" % wardens.size(),
 				"pos": to_local(navigation.relocate(marker.global_position)),
 				"reach": marker.radius,
 				"interval": maxf(0.2, marker.interval),
@@ -184,6 +234,7 @@ func configure(markers: Array) -> void:
 				var offset: Vector2 = SOLDIER_SLOT_OFFSETS[s % SOLDIER_SLOT_OFFSETS.size()]
 				var slot := to_local(navigation.relocate(rally + offset))
 				soldiers.append({
+					"source_key": "soldier:%d" % soldiers.size(),
 					"tower": tower_idx,
 					"home": to_local(rally),
 					"slot": slot,
@@ -209,6 +260,7 @@ func configure(markers: Array) -> void:
 				})
 		else:
 			towers.append({
+				"source_key": "tower:%d" % towers.size(),
 				"pos": local_pos,
 				"radius": marker.radius,
 				"interval": maxf(0.2, marker.interval),
@@ -274,7 +326,8 @@ func start_raid(range_scale: float = 1.0) -> void:
 		soldier.aim = Vector2.LEFT
 		soldier.scan_timer = 0.0
 		soldier.cached_target = Vector2.INF
-		soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, SOLDIER_ENGAGE_RADIUS)
+		# Soldiers remain physical blockers, but do not attract the regular horde.
+		soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, 0.0)
 	queue_redraw()
 
 func stop_raid() -> void:
@@ -347,8 +400,10 @@ func _hurt_tower(tower: Dictionary, amount: float, stun: float, fallen: PackedVe
 	var before := float(tower.health)
 	tower.health = maxf(0.0, before - amount)
 	if stun > 0.0 and float(tower.health) > 0.0:
+		_interrupt_telegraph_source(tower, "SOURCE INTERRUPTED")
 		tower.stun = maxf(float(tower.stun), stun)
 	if float(tower.health) <= 0.0:
+		_interrupt_telegraph_source(tower, "SOURCE DESTROYED")
 		tower.alive = false
 		tower.stun = 0.0
 		fallen.append(to_global(tower.pos))
@@ -361,8 +416,10 @@ func _hurt_warden(warden: Dictionary, amount: float, stun: float, fallen: Packed
 	warden.health = maxf(0.0, before - amount)
 	warden.flash = 0.2
 	if stun > 0.0 and float(warden.health) > 0.0:
+		_interrupt_telegraph_source(warden, "SOURCE INTERRUPTED")
 		warden.stun = maxf(float(warden.stun), stun)
 	if float(warden.health) <= 0.0:
+		_interrupt_telegraph_source(warden, "SOURCE DESTROYED")
 		warden.alive = false
 		warden.stun = 0.0
 		if int(warden.blocker_id) >= 0:
@@ -378,8 +435,10 @@ func _hurt_soldier(soldier: Dictionary, amount: float, stun: float, fallen: Pack
 	soldier.health = maxf(0.0, before - amount)
 	soldier.flash = 0.2
 	if stun > 0.0 and float(soldier.health) > 0.0:
+		_interrupt_telegraph_source(soldier, "SOURCE INTERRUPTED")
 		soldier.stun = maxf(float(soldier.stun), stun)
 	if float(soldier.health) <= 0.0:
+		_interrupt_telegraph_source(soldier, "SOURCE DESTROYED")
 		soldier.alive = false
 		soldier.stun = 0.0
 		soldier.respawn_timer = float(soldier.respawn_time)
@@ -405,10 +464,43 @@ func has_defender_near(point: Vector2, radius: float) -> bool:
 			return true
 	return false
 
-## Apply `damage` split across every live defender within `radius`. Split so a
-## packed cluster does not multiply a single goblin's DPS across every tower in
-## reach. Called from SwarmGPU when a goblin is engaged with a defender.
-func damage_defenders_near(point: Vector2, radius: float, damage: float) -> float:
+## Apply specialist damage to one selected barracks soldier.
+func damage_tower_target(tower: Dictionary, damage: float) -> float:
+	if not running or damage <= 0.0 or not bool(tower.get("alive", false)):
+		return 0.0
+	var fallen := PackedVector2Array()
+	var dealt: float = _hurt_tower(tower, damage, 0.0, fallen)
+	if dealt > 0.0:
+		defenders_damaged.emit(dealt, to_global(tower.pos))
+	if not fallen.is_empty():
+		defender_fallen.emit(fallen)
+	return dealt
+
+func damage_warden_target(warden: Dictionary, damage: float) -> float:
+	if not running or damage <= 0.0 or not bool(warden.get("alive", false)):
+		return 0.0
+	var fallen := PackedVector2Array()
+	var dealt: float = _hurt_warden(warden, damage, 0.0, fallen)
+	if dealt > 0.0:
+		defenders_damaged.emit(dealt, to_global(warden.pos))
+	if not fallen.is_empty():
+		defender_fallen.emit(fallen)
+	return dealt
+
+func damage_soldier_target(soldier: Dictionary, damage: float) -> float:
+	if not running or damage <= 0.0 or not bool(soldier.get("alive", false)):
+		return 0.0
+	var fallen := PackedVector2Array()
+	var dealt := _hurt_soldier(soldier, damage, 0.0, fallen)
+	if dealt > 0.0:
+		defenders_damaged.emit(dealt, to_global(soldier.pos))
+	if not fallen.is_empty():
+		defender_fallen.emit(fallen)
+	return dealt
+
+## Split damage across nearby live towers and Wardens. Soldier damage is
+## optional because regular Goblins are not allowed to attack barracks troops.
+func damage_defenders_near(point: Vector2, radius: float, damage: float, include_soldiers: bool = true) -> float:
 	if not running or damage <= 0.0:
 		return 0.0
 	var local := to_local(point)
@@ -419,9 +511,10 @@ func damage_defenders_near(point: Vector2, radius: float, damage: float) -> floa
 	for warden in wardens:
 		if bool(warden.alive) and local.distance_squared_to(warden.pos) <= (radius + 14.0) * (radius + 14.0):
 			targets.append(["warden", warden])
-	for soldier in soldiers:
-		if bool(soldier.alive) and local.distance_squared_to(soldier.pos) <= (radius + 9.0) * (radius + 9.0):
-			targets.append(["soldier", soldier])
+	if include_soldiers:
+		for soldier in soldiers:
+			if bool(soldier.alive) and local.distance_squared_to(soldier.pos) <= (radius + 9.0) * (radius + 9.0):
+				targets.append(["soldier", soldier])
 	if targets.is_empty():
 		return 0.0
 	var per := damage / float(targets.size())
@@ -843,7 +936,7 @@ func _update_wardens(delta: float) -> void:
 		warden.contact = float(warden.contact) + delta
 		if float(warden.contact) >= CONTACT_INTERVAL:
 			warden.contact = float(warden.contact) - CONTACT_INTERVAL
-			var incoming := swarm.combat_damage_in_radius(center, minf(reach, WARDEN_BLOCK_RADIUS + 18.0), CONTACT_MAX_HITS)
+			var incoming := swarm.combat_damage_in_radius(center, minf(reach, WARDEN_BLOCK_RADIUS + 18.0), CONTACT_MAX_HITS, false, true)
 			if incoming > 0:
 				defenders_damaged.emit(incoming, center)
 				warden.health = maxf(0.0, float(warden.health) - incoming)
@@ -871,7 +964,7 @@ func _update_soldiers(delta: float) -> void:
 				soldier.time = float(soldier.interval)
 				soldier.scan_timer = 0.0
 				soldier.cached_target = Vector2.INF
-				soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, SOLDIER_ENGAGE_RADIUS)
+				soldier.blocker_id = navigation.add_blocker(to_global(soldier.pos), SOLDIER_BLOCK_RADIUS, 0.0)
 			continue
 
 		var home_global := to_global(soldier.home)
@@ -928,7 +1021,7 @@ func _update_soldiers(delta: float) -> void:
 		soldier.contact = float(soldier.contact) + delta
 		if float(soldier.contact) >= CONTACT_INTERVAL:
 			soldier.contact = float(soldier.contact) - CONTACT_INTERVAL
-			var incoming := swarm.combat_damage_in_radius(pos_global, SOLDIER_CONTACT_RADIUS, SOLDIER_MAX_ATTACKERS)
+			var incoming := swarm.combat_damage_in_radius(pos_global, SOLDIER_CONTACT_RADIUS, SOLDIER_MAX_ATTACKERS, true)
 			if incoming > 0:
 				defenders_damaged.emit(incoming, pos_global)
 				soldier.health = maxf(0.0, float(soldier.health) - incoming)
