@@ -266,7 +266,13 @@ func _spawn_from(unit_type: int, origin: Vector2, ordinal: int) -> int:
 	positions[i] = point
 	previous[i] = point
 	var flow := _reverse_flow_at(point)
-	facings[i] = flow.normalized() if flow.length_squared() > 0.01 else Vector2.LEFT
+	var initial_heading: Vector2 = flow
+	if initial_heading.length_squared() <= 0.01:
+		var spawn_world: Vector2 = navigation.layout.to_global(navigation.spawn_position)
+		initial_heading = spawn_world - point
+	if initial_heading.length_squared() <= 0.01:
+		initial_heading = Vector2.LEFT
+	facings[i] = initial_heading.normalized()
 	unit_types[i] = unit_type
 	max_health[i] = float(definition["max_health"])
 	health[i] = max_health[i]
@@ -482,6 +488,10 @@ func _physics_process(delta: float) -> void:
 		var motion := next - point
 		if motion.length_squared() > 0.04:
 			facings[unit_index] = motion.normalized()
+		elif desired_direction.length_squared() > 0.01:
+			# Keep Men-at-Arms facing their intended travel heading when crowding
+			# or a tight corner temporarily prevents visible displacement.
+			facings[unit_index] = desired_direction.normalized()
 
 	# Cross-faction contact is resolved by Swarm in its own packed-array tick.
 	_rebuild_hash()
@@ -528,7 +538,8 @@ func damage_uid(uid: int, amount: float) -> bool:
 func damage_area(center: Vector2, radius: float, amount: float) -> int:
 	var hits := 0
 	var radius_sq := radius * radius
-	for i in range(count):
+	# Descending order makes compact-on-death removal safe for multi-target AoE.
+	for i in range(count - 1, -1, -1):
 		if alive[i] != 0 and positions[i].distance_squared_to(center) <= radius_sq:
 			var uid := uids[i]
 			if damage_uid(uid, amount):
@@ -567,17 +578,17 @@ func _upload_instances(alpha: float) -> void:
 		var facing := facings[i]
 		var scale := visual_scales[i]
 		var base := i * 12
-		# MultiMesh TRANSFORM_2D uses an eight-float transform block followed
-		# by four color floats. The origin is stored at offsets +3 and +7,
-		# not +2 and +5. Keeping this layout in sync with Swarm.gd is critical:
-		# writing positions into the wrong slots creates troops in the simulation
-		# but renders them at invalid/off-screen transforms.
-		instance_buffer[base] = facing.x * scale
-		instance_buffer[base + 1] = facing.y * scale
+		# Copy the Goblin renderer's exact TRANSFORM_2D basis. Both sprite sheets
+		# use the same local forward axis, so their facing must be transformed in
+		# precisely the same way. Keep translation at +3/+7 and basis at +0/+1/+4/+5.
+		var fx_v := -facing.x * scale
+		var fy_v := -facing.y * scale
+		instance_buffer[base] = fy_v
+		instance_buffer[base + 1] = fx_v
 		instance_buffer[base + 2] = 0.0
 		instance_buffer[base + 3] = point.x
-		instance_buffer[base + 4] = -facing.y * scale
-		instance_buffer[base + 5] = facing.x * scale
+		instance_buffer[base + 4] = -fx_v
+		instance_buffer[base + 5] = fy_v
 		instance_buffer[base + 6] = 0.0
 		instance_buffer[base + 7] = point.y
 		instance_buffer[base + 8] = tints[i].r

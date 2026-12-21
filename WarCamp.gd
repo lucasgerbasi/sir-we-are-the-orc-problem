@@ -40,6 +40,10 @@ var syncing := false
 @onready var sapper_minus: Button = $WarbandScroll/Card/Column/SapperRow/SapperMinus
 @onready var sapper_count: Label = $WarbandScroll/Card/Column/SapperRow/SapperCount
 @onready var sapper_plus: Button = $WarbandScroll/Card/Column/SapperRow/SapperPlus
+@onready var goblin_archer_label: Label = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherLabel
+@onready var goblin_archer_minus: Button = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherMinus
+@onready var goblin_archer_count: Label = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherCount
+@onready var goblin_archer_plus: Button = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherPlus
 @onready var arsenal_panel: PanelContainer = $ArsenalPanel
 @onready var detail_kind: Label = $ArsenalPanel/Column/DetailKind
 @onready var detail_title: Label = $ArsenalPanel/Column/DetailTitle
@@ -63,6 +67,8 @@ func _ready() -> void:
 	tank_orc_plus.pressed.connect(_adjust_tank_orc_cap.bind(1))
 	sapper_minus.pressed.connect(_adjust_sapper_cap.bind(-1))
 	sapper_plus.pressed.connect(_adjust_sapper_cap.bind(1))
+	goblin_archer_minus.pressed.connect(_adjust_goblin_archer_cap.bind(-1))
+	goblin_archer_plus.pressed.connect(_adjust_goblin_archer_cap.bind(1))
 	buy.pressed.connect(_buy)
 	refund.pressed.connect(_refund)
 	detail_medallion.camp = self
@@ -128,19 +134,27 @@ func _refresh_warband() -> void:
 	deploy_slider.set_value_no_signal(budget)
 	var tank_unlocked := progress.has("tank_orc")
 	var sapper_unlocked := progress.has("sapper")
+	var archer_unlocked := progress.has("goblin_archer")
 	var tank_count := progress.selected_tank_orc_count(budget)
 	var sapper_amount := progress.selected_sapper_count(budget)
+	var archer_amount := progress.selected_goblin_archer_count(budget)
 	var goblin_count := progress.selected_goblin_count(budget)
-	var army_count := goblin_count + tank_count + sapper_amount
-	composition_label.text = "Army: %d Goblins + %d Tank Orcs + %d Sappers = %d units" % [goblin_count, tank_count, sapper_amount, army_count]
-	tank_orc_label.text = "Tank Orcs (%d Reserve each)" % Units.reserve_cost(Units.TANK_ORC) if tank_unlocked else "Tank Orcs: Locked (2 Trophies in Arsenal)"
-	tank_orc_count.text = "%d/%d" % [tank_count, progress.tank_orc_cap] if tank_unlocked else "-"
+	var army_count := goblin_count + tank_count + sapper_amount + archer_amount
+	composition_label.text = "Army: %d Goblins + %d Tanks + %d Sappers + %d Archers = %d units" % [goblin_count, tank_count, sapper_amount, archer_amount, army_count]
+	tank_orc_label.text = "Tank Orcs (%d Reserve each) · %d in raid" % [Units.reserve_cost(Units.TANK_ORC), tank_count] if tank_unlocked else "Tank Orcs: Locked (2 Trophies in Arsenal)"
+	# The selector shows the saved preferred cap, not the budget-clipped count.
+	# Actual deployable counts are shown in the row text and composition summary.
+	tank_orc_count.text = "%d/%d" % [progress.tank_orc_cap, Progress.MAX_TANK_ORC_CAP] if tank_unlocked else "-"
 	tank_orc_minus.disabled = not tank_unlocked or progress.tank_orc_cap <= 0
 	tank_orc_plus.disabled = not tank_unlocked or progress.tank_orc_cap >= Progress.MAX_TANK_ORC_CAP
-	sapper_label.text = "Sappers (%d Reserve each)" % Units.reserve_cost(Units.SAPPER) if sapper_unlocked else "Sappers: Locked (2 Trophies in Arsenal)"
-	sapper_count.text = "%d/%d" % [sapper_amount, progress.sapper_cap] if sapper_unlocked else "-"
+	sapper_label.text = "Sappers (%d Reserve each) · %d in raid" % [Units.reserve_cost(Units.SAPPER), sapper_amount] if sapper_unlocked else "Sappers: Locked (2 Trophies in Arsenal)"
+	sapper_count.text = "%d/%d" % [progress.sapper_cap, Progress.MAX_SAPPER_CAP] if sapper_unlocked else "-"
 	sapper_minus.disabled = not sapper_unlocked or progress.sapper_cap <= 0
 	sapper_plus.disabled = not sapper_unlocked or progress.sapper_cap >= Progress.MAX_SAPPER_CAP
+	goblin_archer_label.text = "Goblin Archers (%d Reserve each) · %d in raid" % [Units.reserve_cost(Units.GOBLIN_ARCHER), archer_amount] if archer_unlocked else "Goblin Archers: Locked (2 Trophies in Arsenal)"
+	goblin_archer_count.text = "%d/%d" % [progress.goblin_archer_cap, Progress.MAX_GOBLIN_ARCHER_CAP] if archer_unlocked else "-"
+	goblin_archer_minus.disabled = not archer_unlocked or progress.goblin_archer_cap <= 0
+	goblin_archer_plus.disabled = not archer_unlocked or progress.goblin_archer_cap >= Progress.MAX_GOBLIN_ARCHER_CAP
 	syncing = false
 
 func _adjust_tank_orc_cap(amount: int) -> void:
@@ -154,6 +168,13 @@ func _adjust_sapper_cap(amount: int) -> void:
 	if progress == null:
 		return
 	if progress.set_sapper_cap(progress.sapper_cap + amount):
+		refresh()
+		changed.emit()
+
+func _adjust_goblin_archer_cap(amount: int) -> void:
+	if progress == null:
+		return
+	if progress.set_goblin_archer_cap(progress.goblin_archer_cap + amount):
 		refresh()
 		changed.emit()
 

@@ -48,6 +48,7 @@ var kingdom_status_time := 0.0
 @onready var hud: HudType = $Interface/HUD
 @onready var camp: CampType = $Interface/WarCamp
 @onready var blood: BloodType = $BloodStains
+@onready var corpses: Node = $GoblinCorpses
 @onready var camera: CameraType = $CameraRig
 @onready var entrance: Node2D = $CampEntrance
 
@@ -74,6 +75,9 @@ func _ready() -> void:
 	kingdom.dispatch_committed.connect(_on_kingdom_dispatch_committed)
 	swarm.kingdom_units_killed.connect(kingdom.award_kills)
 	human_army.configure(navigation, swarm, defenses)
+	defenses.set_human_army(human_army)
+	if corpses != null and corpses.has_method("configure"):
+		corpses.call("configure", navigation)
 	human_army.fallen.connect(blood.add_stains)
 	swarm.human_army = human_army
 	entrance.position = navigation.spawn_position - Vector2(65, 0)
@@ -116,6 +120,8 @@ func _prepare_raid() -> void:
 	defenses.stop_raid()
 	loot.clear_drops()
 	blood.clear_stains()
+	if corpses != null and corpses.has_method("clear_corpses"):
+		corpses.call("clear_corpses")
 	raid_gate_max_hp = stress_target if stress_target > 0 else Progress.GATE_HP[progress.level]
 	gate_hp = float(raid_gate_max_hp)
 	gate.set_health(gate_hp, float(raid_gate_max_hp))
@@ -231,6 +237,11 @@ func _on_fallen(points: PackedVector2Array) -> void:
 		raid_fallen += points.size()
 		loot.drop_positions(points)
 		blood.add_stains(points)
+		if corpses != null and corpses.has_method("add_corpses"):
+			var world_points := PackedVector2Array()
+			for point in points:
+				world_points.append(swarm.to_global(point))
+			corpses.call("add_corpses", world_points)
 
 func _on_defender_fallen(points: PackedVector2Array) -> void:
 	if phase == RaidPhase.ACTIVE:

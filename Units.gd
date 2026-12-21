@@ -4,10 +4,12 @@ extends RefCounted
 const GOBLIN := 0
 const TANK_ORC := 1
 const SAPPER := 2
+const GOBLIN_ARCHER := 3
 
 const VISUAL_GOBLIN := 0
 const VISUAL_TANK_ORC := 1
 const VISUAL_SAPPER := 2
+const VISUAL_GOBLIN_ARCHER := 3
 
 ## Trait flags describe shared simulation behavior and specialist-specific properties.
 const TRAIT_NONE := 0
@@ -16,6 +18,7 @@ const TRAIT_EXPLODES_ON_DEATH := 1 << 1
 const TRAIT_SEEKS_DEFENDERS := 1 << 2
 const TRAIT_TAUNTS_DEFENDERS := 1 << 3
 const TRAIT_ARMORED := 1 << 4
+const TRAIT_RANGED_SIEGE := 1 << 5
 
 ## Unit definitions are authored here, then resolved once at spawn time.
 ## Runtime simulation reads cached values from Swarm's packed arrays, not this table.
@@ -73,6 +76,24 @@ const DEFINITIONS := {
 		"visual_id": VISUAL_SAPPER,
 		"visual_scale": 1.08,
 		"unlock_id": "sapper",
+	},
+	GOBLIN_ARCHER: {
+		"id": GOBLIN_ARCHER,
+		"key": "goblin_archer",
+		"name": "Goblin Archer",
+		"reserve_cost": 12,
+		"texture_path": "res://goblin_archer.png",
+		"max_health": 2.0,
+		"gate_damage": 0.0,
+		"combat_damage": 0.5,
+		"move_speed_min": 82.0,
+		"move_speed_max": 96.0,
+		"collision_radius": 5.5,
+		"aggro_weight": 0.65,
+		"traits": TRAIT_RANGED_SIEGE,
+		"visual_id": VISUAL_GOBLIN_ARCHER,
+		"visual_scale": 1.12,
+		"unlock_id": "goblin_archer",
 	},
 }
 

@@ -3,7 +3,6 @@
 [ext_resource type="Script" uid="uid://c0tbma11g202r" path="res://HUD.gd" id="1_hud"]
 [ext_resource type="Theme" uid="uid://lqhbsvrq761f" path="res://ui/theme.tres" id="2_theme"]
 [ext_resource type="PackedScene" uid="uid://bp4k0ysg7adgn" path="res://ui/AbilityBar.tscn" id="3_bar"]
-[ext_resource type="FontFile" uid="uid://wiafwmstq3wc" path="res://PixelifySans-VariableFont_wght.ttf" id="3_tvtyy"]
 [ext_resource type="FontFile" uid="uid://bvgxqpe3sqfh" path="res://Jersey15-Regular.ttf" id="4_3q2by"]
 [ext_resource type="Script" uid="uid://dgt750cxck7ib" path="res://ui/Reticle.gd" id="4_reticle"]
 [ext_resource type="Script" uid="uid://c6m87icqr86kc" path="res://ui/GateMeter.gd" id="5_meter"]
@@ -140,7 +139,8 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="RoyalFavorPanel" type="PanelContainer" parent="RaidHud" unique_id=909507097]
+[node name="RoyalFavorPanel" type="PanelContainer" parent="RaidHud"]
+visible = false
 layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
@@ -150,27 +150,29 @@ offset_top = 20.0
 offset_right = -20.0
 offset_bottom = 88.0
 grow_horizontal = 0
-mouse_filter = 2
 theme_type_variation = &"ChipPanel"
+mouse_filter = 2
 
-[node name="Column" type="VBoxContainer" parent="RaidHud/RoyalFavorPanel" unique_id=1928536901]
+[node name="Column" type="VBoxContainer" parent="RaidHud/RoyalFavorPanel"]
 layout_mode = 2
 theme_override_constants/separation = 2
 
-[node name="RoyalFavorLabel" type="Label" parent="RaidHud/RoyalFavorPanel/Column" unique_id=6008438]
+[node name="RoyalFavorLabel" type="Label" parent="RaidHud/RoyalFavorPanel/Column"]
 layout_mode = 2
 theme_type_variation = &"ChipLabel"
-theme_override_fonts/font = ExtResource("3_tvtyy")
 theme_override_font_sizes/font_size = 22
-text = "KINGDOM ROYAL FAVOR  0 / 100   (EARNED FROM KILLS)"
+text = "ROYAL FAVOR  0 / 100   (EARNED FROM KILLS)"
 horizontal_alignment = 1
+mouse_filter = 2
 
-[node name="RoyalFavorBar" type="ProgressBar" parent="RaidHud/RoyalFavorPanel/Column" unique_id=415652834]
+[node name="RoyalFavorBar" type="ProgressBar" parent="RaidHud/RoyalFavorPanel/Column"]
 custom_minimum_size = Vector2(0, 14)
 layout_mode = 2
 size_flags_horizontal = 3
-mouse_filter = 2
+max_value = 100.0
 show_percentage = false
+value = 0.0
+mouse_filter = 2
 
 [node name="GateMeter" type="Control" parent="RaidHud" unique_id=2099503836]
 layout_mode = 1
@@ -219,7 +221,7 @@ theme_type_variation = &"ChipLabel"
 theme_override_font_sizes/font_size = 24
 text = "GOBBOS STANDIN': 0  |  DEAD 'UNS: 0"
 
-[node name="SapperHint" type="Label" parent="RaidHud" unique_id=2052028169]
+[node name="SapperHint" type="Label" parent="RaidHud"]
 visible = false
 layout_mode = 1
 anchors_preset = 5
@@ -268,14 +270,14 @@ theme_override_font_sizes/font_size = 36
 horizontal_alignment = 1
 autowrap_mode = 3
 
-[node name="KingdomStats" type="Label" parent="ResultPanel/Column" unique_id=1150740119]
+[node name="KingdomStats" type="Label" parent="ResultPanel/Column"]
 visible = false
 layout_mode = 2
 theme_type_variation = &"MutedLabel"
 theme_override_font_sizes/font_size = 25
-text = "ROYAL FAVOR"
 horizontal_alignment = 1
 autowrap_mode = 3
+text = "ROYAL FAVOR"
 
 [node name="AbilityBar" parent="." unique_id=2043190915 instance=ExtResource("3_bar")]
 layout_mode = 1

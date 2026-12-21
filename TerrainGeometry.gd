@@ -214,12 +214,12 @@ func _raster(points: PackedVector2Array, value: int) -> void:
 				var idx := y * mask_size.x + x
 				if value == 0:
 					mask[idx] = 0
-				elif value == 1:
-					# Battlefield and Road regions establish walkable ground.
-					mask[idx] = maxi(mask[idx], value)
-				elif mask[idx] != 0:
-					# Rough-ground regions are cost overlays, never standalone
-					# walkable islands outside a road/battlefield.
+				elif mask[idx] == 0:
+					mask[idx] = value
+				else:
+					# Overlay terrain regions can raise movement cost (rough ground)
+					# without changing walkability. Walls are rasterized afterwards and
+					# still override every terrain value with zero.
 					mask[idx] = maxi(mask[idx], value)
 
 func _add_boundary(a: Vector2, b: Vector2) -> void:

@@ -8,7 +8,6 @@
 
 config_version=5
 
-"ï»¿config_version"=5
 
 [application]
 
@@ -25,10 +24,6 @@ window/size/mode=3
 window/size/borderless=true
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-
-[dotnet]
-
-project/assembly_name="Sir- we ARE the Orc Problem"
 
 [editor_plugins]
 

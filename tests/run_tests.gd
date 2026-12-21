@@ -14,6 +14,7 @@ const Units = preload("res://Units.gd")
 const HumanUnits = preload("res://HumanUnits.gd")
 const SwarmScript = preload("res://Swarm.gd")
 const KingdomDirectorScript = preload("res://KingdomDirector.gd")
+const DefensesScript = preload("res://Defenses.gd")
 
 var failures := 0
 
@@ -123,6 +124,7 @@ func _test_tree_rules() -> void:
 	p.trophies = 2
 	check(p.node_currency("sapper") == "trophy" and p.can_buy_node("sapper"), "Sapper is a direct Trophy unlock")
 	check(p.buy_node("sapper") and p.has("sapper") and p.trophies == 0, "buying Sapper spends Trophies and permanently unlocks it")
+	check(p.sapper_cap == 1, "new Sapper Trophy unlock immediately grants one hireable Warband slot without F7")
 	check(p.set_sapper_cap(2) and p.selected_sapper_count(60) == 2 and p.selected_goblin_count(60) == 24, "Sappers spend 8 Reserve each after Tank Orc allocation")
 	var mixed_comp := p.selected_composition(60)
 	check(int(mixed_comp[Units.SAPPER]) == 2 and int(mixed_comp[Units.TANK_ORC]) == 1 and int(mixed_comp[Units.GOBLIN]) == 24, "Warband composition combines all registered unit types")
@@ -171,11 +173,15 @@ func _test_unit_registry() -> void:
 	var ids := Units.all_ids()
 	var goblin := Units.get_definition(Units.GOBLIN)
 	var tank := Units.get_definition(Units.TANK_ORC)
-	check(ids.has(Units.GOBLIN) and ids.has(Units.TANK_ORC), "unit registry exposes stable IDs for Goblin and Tank Orc")
+	var archer := Units.get_definition(Units.GOBLIN_ARCHER)
+	check(ids.has(Units.GOBLIN) and ids.has(Units.TANK_ORC) and ids.has(Units.SAPPER) and ids.has(Units.GOBLIN_ARCHER), "unit registry exposes stable IDs for Goblin, Tank Orc, Sapper and Goblin Archer")
 	check(Units.has_definition(Units.TANK_ORC) and not Units.has_definition(999), "Tank Orc resolves and unknown IDs are rejected")
 	check(float(goblin.get("max_health", 0.0)) == 1.0 and float(goblin.get("gate_damage", 0.0)) == 1.0 and float(goblin.get("combat_damage", 0.0)) == 1.0, "Goblin baseline stats remain unchanged")
 	check(float(tank.get("max_health", 0.0)) >= 10.0 and float(tank.get("aggro_weight", 0.0)) > 1.0, "Tank Orc has high health and defender aggro priority")
-	check(Units.reserve_cost(Units.GOBLIN) == 1 and Units.reserve_cost(Units.TANK_ORC) == 20, "unit definitions price Goblins and Tank Orcs in shared Reserve points")
+	check(Units.reserve_cost(Units.GOBLIN) == 1 and Units.reserve_cost(Units.TANK_ORC) == 20 and Units.reserve_cost(Units.GOBLIN_ARCHER) == 12, "unit definitions price Goblins, Tank Orcs and Goblin Archers in shared Reserve points")
+	check(float(archer.get("max_health", 0.0)) <= 3.0 and (int(archer.get("traits", 0)) & Units.TRAIT_RANGED_SIEGE) != 0, "Goblin Archer is a fragile ranged siege specialist")
+	check(SwarmScript.ARCHER_RANGE >= 420.0 and SwarmScript.ARCHER_RANGE <= 520.0, "Goblin Archers have a useful but non-map-dominating tower range")
+	check(DefensesScript.GOBLIN_ARCHER_ARROW_LIFETIME >= SwarmScript.ARCHER_RANGE / DefensesScript.GOBLIN_ARCHER_ARROW_SPEED, "Goblin Archer arrows live long enough to reach maximum-range tower targets")
 	check(Units.max_collision_radius() >= float(tank.collision_radius), "registry reports the broadphase radius requirement")
 
 func _test_sapper_registry() -> void:
@@ -185,6 +191,10 @@ func _test_sapper_registry() -> void:
 	var traits := int(definition.get("traits", 0))
 	check((traits & Units.TRAIT_IGNORE_BANNER) != 0 and (traits & Units.TRAIT_EXPLODES_ON_DEATH) != 0 and (traits & Units.TRAIT_SEEKS_DEFENDERS) != 0 and (traits & Units.TRAIT_ARMORED) != 0, "Sapper has Banner immunity, defender seeking, death explosion and one-shot protection traits")
 	check(float(definition.get("max_health", 0.0)) >= 4.0 and float(definition.get("move_speed_max", 999.0)) <= 90.0 and float(definition.get("aggro_weight", 1.0)) < 1.0, "Sapper is sturdier, trails Goblins and remains a low-priority tower target")
+	check(SwarmScript.SAPPER_FUSE_START_RADIUS <= SwarmScript.SAPPER_APPROACH_STOP_DISTANCE, "Sapper fuse starts only after reaching its actual approach point")
+	var legacy_progress: ProgressScript = ProgressScript.new()
+	legacy_progress.skills.append("sapper")
+	check(legacy_progress.has("sapper"), "legacy Sapper skills entries still count as unlocked when rank data is absent")
 
 
 func _test_human_unit_registry() -> void:
@@ -225,9 +235,48 @@ func _test_human_army_and_kingdom_credit() -> void:
 	check(is_equal_approx(main.kingdom.favor, 5.0), "Kingdom-attributed Tank Orc kills grant their configured Favor reward")
 	main.human_army.start_raid(main.navigation.gate_position, main.defenses.barrack_spawn_points_world())
 	check(main.human_army.running and main.human_army.count >= 4, "Kingdom deploys an initial Gate/Barracks army")
+	var men_at_arms_index := -1
+	for human_index in range(main.human_army.count):
+		if main.human_army.unit_types[human_index] == HumanUnits.MEN_AT_ARMS:
+			men_at_arms_index = human_index
+			break
+	if men_at_arms_index >= 0:
+		main.human_army.facings[men_at_arms_index] = Vector2.RIGHT
+		main.human_army._upload_instances(1.0)
+		var human_base := men_at_arms_index * 12
+		var human_scale: float = main.human_army.visual_scales[men_at_arms_index]
+		check(is_equal_approx(main.human_army.instance_buffer[human_base + 1], -human_scale) and is_equal_approx(main.human_army.instance_buffer[human_base + 4], human_scale), "Men-at-Arms use the exact same facing transform basis as Goblins")
+	main.defenses.start_raid(1.0)
+	var outside_map_world: Vector2 = main.navigation.layout.to_global(Vector2(-120.0, -120.0))
+	var sapper_probe_world: Vector2 = main.navigation.layout.to_global(main.navigation.spawn_position)
+	check(not main.defenses.sapper_approach_still_valid(sapper_probe_world, outside_map_world), "Sapper approach validation rejects out-of-bounds target points")
+	var prior_human_count: int = main.human_army.count
+	var dispatched_men := main.human_army.dispatch_troops(HumanUnits.MEN_AT_ARMS, 1, main.navigation.gate_position)
+	if dispatched_men > 0:
+		var lobba_men_uid: int = main.human_army.uids[prior_human_count]
+		var lobba_men_position: Vector2 = main.human_army.unit_position(lobba_men_uid)
+		var lobba_men_index := int(main.human_army.uid_to_index[lobba_men_uid])
+		var lobba_men_health := float(main.human_army.health[lobba_men_index])
+		main.defenses.rock_impact(main.human_army.to_global(lobba_men_position), 20.0, 3.0, 0.0)
+		var after_lobba_index: int = int(main.human_army.uid_to_index.get(lobba_men_uid, -1))
+		check(after_lobba_index >= 0 and float(main.human_army.health[after_lobba_index]) < lobba_men_health, "Heavy Lobba area damage reaches Royal Favor Men-at-Arms")
+	# Corpse sprites are capped and pooled; a very large death burst must not
+	# create thousands of physics bodies or exceed the MultiMesh capacity.
+	if main.corpses != null:
+		main.corpses.call("clear_corpses")
+		var corpse_points := PackedVector2Array()
+		var corpse_origin: Vector2 = main.navigation.layout.to_global(main.navigation.spawn_position)
+		for corpse_index in range(340):
+			var corpse_angle := TAU * float(corpse_index) / 340.0
+			corpse_points.append(corpse_origin + Vector2.RIGHT.rotated(corpse_angle) * 3.0)
+		main.corpses.call("add_corpses", corpse_points)
+		check(int(main.corpses.call("active_corpse_count")) == 320, "semi-ragdoll corpse pile is pooled and capped at 320 instances")
+		main.corpses.call("clear_corpses")
 	main.human_army._upload_instances(1.0)
 	var human_render_base := 0
 	check(is_equal_approx(main.human_army.instance_buffer[human_render_base + 3], main.human_army.positions[0].x) and is_equal_approx(main.human_army.instance_buffer[human_render_base + 7], main.human_army.positions[0].y), "human troop MultiMesh transform writes world position into the correct origin slots")
+	var human_forward := Vector2(-main.human_army.instance_buffer[human_render_base + 4], -main.human_army.instance_buffer[human_render_base + 5]).normalized()
+	check(human_forward.dot(main.human_army.facings[0].normalized()) > 0.98, "Men-at-Arms sprite forward axis matches their live movement facing")
 	var reverse_direction: Vector2 = main.human_army._reverse_flow_at(main.navigation.gate_position)
 	var toward_spawn: Vector2 = (main.navigation.spawn_position - main.navigation.gate_position).normalized()
 	check(reverse_direction.dot(toward_spawn) > 0.25, "human flow field routes from the Gate toward the Goblin Spawn")
@@ -364,6 +413,20 @@ func _test_save_roundtrip() -> void:
 	check(loaded.trophies == 5, "Trophies survive a save and load")
 	check(loaded.loadout[1] == "rock_lobber", "loadout survives a save and load")
 	check(is_equal_approx(loaded.reward_multiplier(), 1.25) and loaded.recruit_amount() == 9, "effects return after load")
+	# Slice 2.4-era saves could record the Trophy unlock but leave the preferred
+	# specialist cap at zero, which made the unit appear impossible to hire.
+	var sapper_legacy := ConfigFile.new()
+	sapper_legacy.set_value("meta", "version", 11)
+	sapper_legacy.set_value("raid", "reserve", 100)
+	sapper_legacy.set_value("campaign", "ranks", {"sapper": 1, "goblin_archer": 1})
+	sapper_legacy.set_value("warband", "sapper_cap", 0)
+	sapper_legacy.set_value("warband", "goblin_archer_cap", 0)
+	sapper_legacy.save(p.save_path)
+	var sapper_migrated: ProgressScript = ProgressScript.new()
+	sapper_migrated.save_path = "user://test_progress.cfg"
+	sapper_migrated.load_state(true)
+	check(sapper_migrated.has("sapper") and sapper_migrated.sapper_cap == 1, "v11 Sapper unlock migrates to one hireable slot")
+	check(sapper_migrated.has("goblin_archer") and sapper_migrated.goblin_archer_cap == 1, "v11 Goblin Archer unlock migrates to one hireable slot")
 	# Older saves migrate: keep Scrap/reserve, drop nodes that no longer exist
 	# and earn retroactive Trophies for maps they had already unlocked.
 	var legacy := ConfigFile.new()
@@ -411,8 +474,10 @@ func _test_sapper_roster_across_maps() -> void:
 	progress.unlocked_level = ProgressScript.MAPS.size() - 1
 	progress._set_rank("tank_orc", 1)
 	progress._set_rank("sapper", 1)
+	progress._set_rank("goblin_archer", 1)
 	progress.set_tank_orc_cap(2)
 	progress.set_sapper_cap(3)
+	progress.set_goblin_archer_cap(2)
 	progress.set_deploy_budget(100)
 	progress.save_state()
 	# Preferred Sapper caps remain editable even when Tank Orc allocation
@@ -422,14 +487,34 @@ func _test_sapper_roster_across_maps() -> void:
 	check(progress.selected_sapper_count() == 0 and progress.set_sapper_cap(4) and progress.sapper_cap == 4, "Sapper roster preference can be changed while the current budget is fully committed to Tank Orcs")
 	progress.set_tank_orc_cap(2)
 	progress.set_deploy_budget(100)
+	progress.reserve = 300
+	progress.set_deploy_budget(300)
+	# F6 used to snapshot/restore Warband caps along with resources, causing F7
+	# unlocks and manual composition edits to revert after a map reload.
+	progress.set_debug_infinite_resources(true)
+	check(progress.tank_orc_cap == 2 and progress.sapper_cap == 4 and progress.goblin_archer_cap == 2, "F6 infinite resources does not alter preferred Warband composition")
+	check(progress.selected_budget() == 300, "F6 Reserve fill does not silently enlarge the selected raid budget")
+	progress.set_deploy_budget(240)
+	check(progress.selected_budget() == 240, "Raid budget remains editable while F6 infinite resources is active")
+	progress.set_deploy_budget(300)
+	progress.unlock_everything()
+	progress.set_goblin_archer_cap(7)
+	progress.set_sapper_cap(5)
+	progress.set_tank_orc_cap(4)
+	progress.save_state()
 	for map_index in range(ProgressScript.MAPS.size()):
 		progress.select_level(map_index)
 		var reloaded: ProgressScript = ProgressScript.new()
 		reloaded.save_path = path
 		reloaded.load_state(true)
-		check(reloaded.level == map_index and reloaded.has("sapper") and reloaded.sapper_cap == 4, "Sapper unlock and roster selection survive travel/reload on map %d" % (map_index + 1))
+		check(reloaded.level == map_index and reloaded.has("sapper") and reloaded.sapper_cap == 5 and reloaded.has("goblin_archer") and reloaded.goblin_archer_cap == 7 and reloaded.tank_orc_cap == 4, "Specialist unlocks and roster selections survive travel/reload on map %d" % (map_index + 1))
+		reloaded.set_debug_infinite_resources(true)
 		progress = reloaded
-	check(progress.selected_sapper_count() == 4, "Sapper selector remains available after cycling campaign maps")
+	check(progress.selected_sapper_count() == 5 and progress.selected_goblin_archer_count() == 7, "Sapper and Archer selectors remain available after cycling campaign maps")
+	progress.set_goblin_archer_cap(6)
+	check(progress.set_goblin_archer_cap(7) and progress.goblin_archer_cap == 7, "Goblin Archer preferred cap can be decreased and increased again")
+	progress.set_debug_infinite_resources(false)
+	check(progress.tank_orc_cap == 4 and progress.sapper_cap == 5 and progress.goblin_archer_cap == 7, "Turning off infinite resources does not roll back Warband composition")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 func _test_terrain_geometry_foundation() -> void:

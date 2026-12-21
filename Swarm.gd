@@ -20,12 +20,17 @@ const FLOW_STRIDE := 2
 const CROWD_STIFFNESS := 0.85
 const SAPPER_SCAN_INTERVAL := 0.24
 const SAPPER_FUSE_DURATION := 1.05
-const SAPPER_FUSE_START_RADIUS := 36.0
-const SAPPER_APPROACH_STOP_DISTANCE := 14.0
+const SAPPER_FUSE_START_RADIUS := 10.0
+const SAPPER_APPROACH_STOP_DISTANCE := 10.0
 const SAPPER_EXPLOSION_RADIUS := 50.0
 const SAPPER_EXPLOSION_DAMAGE := 10.0
 const SAPPER_SPAWN_SEPARATION := 62.0
 const SAPPER_SPAWN_INTERVAL := 0.45
+const ARCHER_SPAWN_INTERVAL := 0.28
+const ARCHER_SCAN_INTERVAL := 0.48
+const ARCHER_ATTACK_INTERVAL := 1.65
+const ARCHER_RANGE := 300.0
+const ARCHER_DAMAGE := 1.0
 
 @export_range(14.0, 30.0, 1.0) var sprite_width := 22.0
 @export_group("Crowd Feel")
@@ -79,15 +84,22 @@ var sapper_targets := PackedVector2Array()
 var sapper_scan_timers := PackedFloat32Array()
 var sapper_fuse_timers := PackedFloat32Array()
 var sapper_fusing := PackedByteArray()
+var archer_targets := PackedVector2Array()
+var archer_scan_timers := PackedFloat32Array()
+var archer_attack_cooldowns := PackedFloat32Array()
 var pending_sapper_explosions := PackedVector2Array()
 var sapper_count := 0
 var sapper_fusing_count := 0
 var pending_sapper_spawns := 0
+var pending_archer_spawns := 0
 var total_sapper_spawn_target := 0
+var total_archer_spawn_target := 0
 var goblin_spawned_count := 0
 var goblin_spawn_target := 0
 var sappers_spawned_count := 0
 var sapper_spawn_timer := 0.0
+var archer_spawn_timer := 0.0
+var archers_spawned_count := 0
 var processing_sapper_explosions := false
 var uids := PackedInt32Array()
 var uid_to_index: Dictionary = {}
@@ -112,8 +124,11 @@ var hash_heads := PackedInt32Array()
 var hash_next := PackedInt32Array()
 var instance_buffer := PackedFloat32Array()
 var tank_instance_buffer := PackedFloat32Array()
+var archer_instance_buffer := PackedFloat32Array()
 var tank_renderer: MultiMeshInstance2D
 var tank_multimesh: MultiMesh
+var archer_renderer: MultiMeshInstance2D
+var archer_multimesh: MultiMesh
 var rng := RandomNumberGenerator.new()
 var visual_rng := RandomNumberGenerator.new()
 var sim_time := 0.0
@@ -171,6 +186,9 @@ func _ready() -> void:
 	sapper_scan_timers.resize(MAX_GOBLINS)
 	sapper_fuse_timers.resize(MAX_GOBLINS)
 	sapper_fusing.resize(MAX_GOBLINS)
+	archer_targets.resize(MAX_GOBLINS)
+	archer_scan_timers.resize(MAX_GOBLINS)
+	archer_attack_cooldowns.resize(MAX_GOBLINS)
 	for arr in [health, max_health, gate_damages, combat_damages, collision_radii, aggro_weights, speeds, wander_phase, wander_speed, size_jitter]:
 		arr.resize(MAX_GOBLINS)
 	engage_cache.fill(Vector2.INF)
@@ -202,6 +220,7 @@ func _ready() -> void:
 	fluid_force.resize(cells)
 	instance_buffer.resize(MAX_GOBLINS * 12)
 	tank_instance_buffer.resize(MAX_GOBLINS * 12)
+	archer_instance_buffer.resize(MAX_GOBLINS * 12)
 	for i in range(MAX_GOBLINS):
 		instance_buffer[i * 12] = 1.0
 		instance_buffer[i * 12 + 5] = 1.0
@@ -215,6 +234,12 @@ func _ready() -> void:
 		tank_instance_buffer[i * 12 + 9] = 1.0
 		tank_instance_buffer[i * 12 + 10] = 1.0
 		tank_instance_buffer[i * 12 + 11] = 1.0
+		archer_instance_buffer[i * 12] = 1.0
+		archer_instance_buffer[i * 12 + 5] = 1.0
+		archer_instance_buffer[i * 12 + 8] = 1.0
+		archer_instance_buffer[i * 12 + 9] = 1.0
+		archer_instance_buffer[i * 12 + 10] = 1.0
+		archer_instance_buffer[i * 12 + 11] = 1.0
 		tints[i] = Color.WHITE
 		size_jitter[i] = 1.0
 	_setup_renderer()
@@ -271,6 +296,30 @@ func _setup_renderer() -> void:
 		tank_renderer.z_index = z_index + 1
 		add_child(tank_renderer)
 
+	# Goblin Archers use their own small sprite batch but remain in the same
+	# packed-array simulation as every other Goblin unit.
+	var archer_definition := Units.get_definition(Units.GOBLIN_ARCHER)
+	var archer_texture_path := str(archer_definition.get("texture_path", "res://goblin_archer.png"))
+	var archer_sprite := load(archer_texture_path) as Texture2D
+	if archer_sprite != null:
+		var archer_quad := QuadMesh.new()
+		archer_quad.size = Vector2(sprite_width, sprite_width * float(archer_sprite.get_height()) / float(archer_sprite.get_width()))
+		archer_multimesh = MultiMesh.new()
+		archer_multimesh.transform_format = MultiMesh.TRANSFORM_2D
+		archer_multimesh.use_colors = true
+		archer_multimesh.use_custom_data = false
+		archer_multimesh.mesh = archer_quad
+		archer_multimesh.instance_count = MAX_GOBLINS
+		archer_multimesh.custom_aabb = batch.custom_aabb
+		archer_multimesh.visible_instance_count = 0
+		archer_renderer = MultiMeshInstance2D.new()
+		archer_renderer.name = "GoblinArcherRenderer"
+		archer_renderer.multimesh = archer_multimesh
+		archer_renderer.texture = archer_sprite
+		archer_renderer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		archer_renderer.z_index = z_index + 2
+		add_child(archer_renderer)
+
 func clear_swarm() -> void:
 	running = false
 	count = 0
@@ -300,14 +349,20 @@ func clear_swarm() -> void:
 	multimesh.visible_instance_count = 0
 	if tank_multimesh != null:
 		tank_multimesh.visible_instance_count = 0
+	if archer_multimesh != null:
+		archer_multimesh.visible_instance_count = 0
 	sapper_count = 0
 	sapper_fusing_count = 0
 	pending_sapper_spawns = 0
+	pending_archer_spawns = 0
 	total_sapper_spawn_target = 0
+	total_archer_spawn_target = 0
 	goblin_spawned_count = 0
 	goblin_spawn_target = 0
 	sappers_spawned_count = 0
 	sapper_spawn_timer = 0.0
+	archer_spawn_timer = 0.0
+	archers_spawned_count = 0
 	pending_sapper_explosions.clear()
 	processing_sapper_explosions = false
 	sim_ms = 0.0
@@ -331,17 +386,19 @@ func start_raid(amount: int, speed_multiplier: float = 1.0, extra_health: int = 
 	rally_state.fill(0)
 	_clear_warboss()
 	running = true
-	# Tank Orcs start with the formation. Sappers are intentionally held back
-	# and fed into the Goblin stream later so they do not lead the first tower.
+	# Tanks start with the opening formation. Archers join after the first
+	# screen of Goblins, then Sappers trail later; this is the default order until
+	# player-controlled deployment scheduling gets its own slice.
 	var pre_spawned := 0
 	pending_sapper_spawns = clampi(int(composition.get(Units.SAPPER, 0)), 0, target)
+	pending_archer_spawns = clampi(int(composition.get(Units.GOBLIN_ARCHER, 0)), 0, target - pending_sapper_spawns)
 	for unit_key in composition:
 		var unit_id := int(unit_key)
-		if unit_id == Units.GOBLIN or unit_id == Units.SAPPER or not Units.has_definition(unit_id):
+		if unit_id == Units.GOBLIN or unit_id == Units.SAPPER or unit_id == Units.GOBLIN_ARCHER or not Units.has_definition(unit_id):
 			continue
 		var definition := Units.get_definition(unit_id)
 		var radius := maxf(1.0, float(definition.get("collision_radius", ball_radius)))
-		var requested := clampi(int(composition[unit_key]), 0, target - pre_spawned - pending_sapper_spawns)
+		var requested := clampi(int(composition[unit_key]), 0, target - pre_spawned - pending_sapper_spawns - pending_archer_spawns)
 		for k in range(requested):
 			var spawn_point := _find_reinforce_spot(navigation.spawn_position, k, radius)
 			if spawn_point == Vector2.INF:
@@ -349,8 +406,10 @@ func start_raid(amount: int, speed_multiplier: float = 1.0, extra_health: int = 
 			if _append_unit(spawn_point, unit_id) >= 0:
 				pre_spawned += 1
 	pending_sapper_spawns = mini(pending_sapper_spawns, target - pre_spawned)
+	pending_archer_spawns = mini(pending_archer_spawns, target - pre_spawned - pending_sapper_spawns)
 	total_sapper_spawn_target = pending_sapper_spawns
-	goblin_spawn_target = maxi(0, target - pre_spawned - pending_sapper_spawns)
+	total_archer_spawn_target = pending_archer_spawns
+	goblin_spawn_target = maxi(0, target - pre_spawned - pending_sapper_spawns - pending_archer_spawns)
 	spawned = pre_spawned
 
 func stop_raid() -> void:
@@ -550,7 +609,8 @@ func _write_instance_color(i: int) -> void:
 	instance_buffer[base + 8] = tint.r
 	instance_buffer[base + 9] = tint.g
 	instance_buffer[base + 10] = tint.b
-	instance_buffer[base + 11] = 0.0 if visual_ids[i] == Units.VISUAL_TANK_ORC and tank_multimesh != null else 1.0
+	var use_special_batch := (visual_ids[i] == Units.VISUAL_TANK_ORC and tank_multimesh != null) or (visual_ids[i] == Units.VISUAL_GOBLIN_ARCHER and archer_multimesh != null)
+	instance_buffer[base + 11] = 0.0 if use_special_batch else 1.0
 
 func _append_goblin(p: Vector2) -> void:
 	_append_unit(p, Units.GOBLIN)
@@ -589,6 +649,9 @@ func _append_unit(p: Vector2, unit_type_id: int) -> int:
 	sapper_scan_timers[i] = 0.0
 	sapper_fuse_timers[i] = 0.0
 	sapper_fusing[i] = 0
+	archer_targets[i] = Vector2.INF
+	archer_scan_timers[i] = fmod(float(i * 13 + 7) * 0.037, ARCHER_SCAN_INTERVAL)
+	archer_attack_cooldowns[i] = randf_range(0.15, 0.7)
 	if unit_type_id == Units.SAPPER:
 		sapper_count += 1
 	collision_radii[i] = maxf(1.0, float(definition.get("collision_radius", ball_radius)))
@@ -703,7 +766,24 @@ func _physics_process(delta: float) -> void:
 	var spawn_rate := 220.0 if target >= 1000 else 48.0
 	credit = minf(credit + delta * spawn_rate, 4.0)
 	sapper_spawn_timer = maxf(0.0, sapper_spawn_timer - delta)
+	archer_spawn_timer = maxf(0.0, archer_spawn_timer - delta)
 	while credit >= 1.0 and spawned < target:
+		var archer_due := pending_archer_spawns > 0 and (_should_spawn_archer_now() or goblin_spawned_count >= goblin_spawn_target)
+		if archer_due and archer_spawn_timer <= 0.0:
+			var archer_radius := float(Units.get_definition(Units.GOBLIN_ARCHER).get("collision_radius", ball_radius))
+			var archer_point := _find_reinforce_spot(nav.spawn_position, archers_spawned_count + 31, archer_radius)
+			if archer_point == Vector2.INF:
+				break
+			if _append_unit(archer_point, Units.GOBLIN_ARCHER) < 0:
+				break
+			pending_archer_spawns -= 1
+			archers_spawned_count += 1
+			archer_spawn_timer = ARCHER_SPAWN_INTERVAL
+			spawned += 1
+			credit -= 1.0
+			continue
+		if archer_due:
+			break
 		var sapper_due := pending_sapper_spawns > 0 and (_should_spawn_sapper_now() or goblin_spawned_count >= goblin_spawn_target)
 		if sapper_due and sapper_spawn_timer <= 0.0:
 			# Even an all-Sapper roster enters in a staggered line, never as one
@@ -720,7 +800,7 @@ func _physics_process(delta: float) -> void:
 			credit -= 1.0
 			continue
 		if goblin_spawned_count >= goblin_spawn_target:
-			# The remaining Sappers are waiting for their spawn interval above.
+			# The remaining specialists are waiting for their staggered spawn timers.
 			break
 		var p := _find_spawn()
 		if p == Vector2.INF:
@@ -831,10 +911,16 @@ func _physics_process(delta: float) -> void:
 			sapper_scan_timers[i] -= delta
 			if sapper_scan_timers[i] <= 0.0:
 				sapper_scan_timers[i] = SAPPER_SCAN_INTERVAL
+				var new_target := Vector2.INF
 				if defenses != null and is_instance_valid(defenses) and defenses.has_method("nearest_sapper_target"):
+					# The selector itself only returns map-bounded, safe approach points
+					# with a clear route segment, so no duplicate geometry scan is needed.
 					var target_world: Vector2 = defenses.call("nearest_sapper_target", to_global(p))
-					sapper_targets[i] = to_local(target_world) if target_world != Vector2.INF else Vector2.INF
+					new_target = to_local(target_world) if target_world != Vector2.INF else Vector2.INF
+				sapper_targets[i] = new_target
 			sapper_target = sapper_targets[i]
+			# No valid target means keep marching on the normal flow field. Never
+			# hold position because an off-map or unreachable tower was selected.
 			if sapper_fusing[i] == 0 and sapper_target != Vector2.INF and p.distance_squared_to(sapper_target) <= SAPPER_FUSE_START_RADIUS * SAPPER_FUSE_START_RADIUS:
 				sapper_fusing[i] = 1
 				sapper_fusing_count += 1
@@ -848,6 +934,24 @@ func _physics_process(delta: float) -> void:
 					continue
 				if sapper_target == Vector2.INF or p.distance_squared_to(sapper_target) <= SAPPER_APPROACH_STOP_DISTANCE * SAPPER_APPROACH_STOP_DISTANCE:
 					sapper_holding = true
+
+		var is_archer := unit_types[i] == Units.GOBLIN_ARCHER
+		var archer_target := Vector2.INF
+		var archer_holding := false
+		if is_archer:
+			archer_scan_timers[i] = maxf(0.0, archer_scan_timers[i] - delta)
+			archer_attack_cooldowns[i] = maxf(0.0, archer_attack_cooldowns[i] - delta)
+			if archer_scan_timers[i] <= 0.0:
+				archer_scan_timers[i] = ARCHER_SCAN_INTERVAL
+				if defenses != null and is_instance_valid(defenses) and defenses.has_method("nearest_archer_tower"):
+					var tower_world: Vector2 = defenses.call("nearest_archer_tower", to_global(p), ARCHER_RANGE)
+					archer_targets[i] = to_local(tower_world) if tower_world != Vector2.INF else Vector2.INF
+			archer_target = archer_targets[i]
+			if archer_target != Vector2.INF and p.distance_squared_to(archer_target) <= ARCHER_RANGE * ARCHER_RANGE:
+				archer_holding = true
+				if archer_attack_cooldowns[i] <= 0.0 and defenses != null and is_instance_valid(defenses) and defenses.has_method("goblin_archer_shot"):
+					defenses.call("goblin_archer_shot", to_global(p), to_global(archer_target), ARCHER_DAMAGE)
+					archer_attack_cooldowns[i] = ARCHER_ATTACK_INTERVAL
 
 		var heading := flow
 		var redirected := false
@@ -895,6 +999,9 @@ func _physics_process(delta: float) -> void:
 			elif sapper_fusing[i] != 0:
 				heading = Vector2.ZERO
 				redirected = true
+		if archer_holding:
+			heading = Vector2.ZERO
+			redirected = true
 
 		var fighting_human := false
 		if not is_sapper and human_army != null and is_instance_valid(human_army) and human_army.running:
@@ -939,11 +1046,11 @@ func _physics_process(delta: float) -> void:
 		var drag := clampf(packed * 0.03, 0.0, 0.25) * crowd_drag if packed > 0.0 else 0.0
 		var pace := (1.0 + pace_wave * wave) * (1.0 - drag)
 		var desired := heading * (speeds[i] * rush * pace)
-		if fighting_human:
+		if fighting_human or archer_holding:
 			desired = Vector2.ZERO
 		if is_sapper and sapper_holding and sapper_fusing[i] != 0:
 			desired = Vector2.ZERO
-		if has_blockers and not (is_sapper and sapper_fusing[i] != 0):
+		if has_blockers and not (is_sapper and sapper_fusing[i] != 0) and not archer_holding:
 			var knight_pos := engage_cache[i]
 			if knight_pos != Vector2.INF:
 				var to_knight := knight_pos - p
@@ -979,6 +1086,10 @@ func _physics_process(delta: float) -> void:
 			var nf := old_facing + (mdir - old_facing) * turn_t
 			var nl := nf.length_squared()
 			facings[i] = nf / sqrt(nl) if nl > 0.0001 else mdir
+		elif is_archer and archer_holding and archer_target != Vector2.INF:
+			var aim_to_tower := archer_target - p
+			if aim_to_tower.length_squared() > 0.01:
+				facings[i] = aim_to_tower.normalized()
 
 		if acc_density[fidx] == 0:
 			active_cells.append(fidx)
@@ -1002,7 +1113,23 @@ func _physics_process(delta: float) -> void:
 		multimesh.visible_instance_count = 0
 		if tank_multimesh != null:
 			tank_multimesh.visible_instance_count = 0
+		if archer_multimesh != null:
+			archer_multimesh.visible_instance_count = 0
 		exhausted.emit()
+
+func _should_spawn_archer_now() -> bool:
+	if pending_archer_spawns <= 0:
+		return false
+	if goblin_spawn_target <= 0:
+		return true
+	# Archers are ranged support: let the front of the Goblin wave establish
+	# itself before they enter from the Spawn, then stagger the whole group.
+	var start_after := mini(goblin_spawn_target, maxi(6, ceili(float(goblin_spawn_target) * 0.15)))
+	var span := maxi(0, goblin_spawn_target - start_after)
+	var threshold := start_after
+	if total_archer_spawn_target > 0 and span > 0:
+		threshold += ceili(float(span) * float(archers_spawned_count + 1) / float(total_archer_spawn_target + 1))
+	return goblin_spawned_count >= threshold
 
 func _should_spawn_sapper_now() -> bool:
 	if pending_sapper_spawns <= 0:
@@ -1120,6 +1247,9 @@ func _remove_at(i: int) -> void:
 	sapper_scan_timers[i] = sapper_scan_timers[last]
 	sapper_fuse_timers[i] = sapper_fuse_timers[last]
 	sapper_fusing[i] = sapper_fusing[last]
+	archer_targets[i] = archer_targets[last]
+	archer_scan_timers[i] = archer_scan_timers[last]
+	archer_attack_cooldowns[i] = archer_attack_cooldowns[last]
 	_write_instance_color(i)
 	rally_state[i] = rally_state[last]
 	var h := cell_of[last]
@@ -1160,8 +1290,8 @@ func process_pending_sapper_explosions() -> void:
 		cursor += 1
 		if defenses != null and is_instance_valid(defenses) and defenses.has_method("rock_impact"):
 			defenses.call("rock_impact", to_global(point), SAPPER_EXPLOSION_RADIUS, SAPPER_EXPLOSION_DAMAGE, 0.0)
-		if human_army != null and is_instance_valid(human_army) and human_army.has_method("damage_area"):
-			human_army.call("damage_area", to_global(point), SAPPER_EXPLOSION_RADIUS, SAPPER_EXPLOSION_DAMAGE)
+		elif human_army != null and is_instance_valid(human_army) and human_army.has_method("damage_area"):
+			human_army.call("damage_area", human_army.to_local(to_global(point)), SAPPER_EXPLOSION_RADIUS, SAPPER_EXPLOSION_DAMAGE)
 		damage_area(point, SAPPER_EXPLOSION_RADIUS, SAPPER_EXPLOSION_DAMAGE, true)
 	pending_sapper_explosions.clear()
 	processing_sapper_explosions = false
@@ -1562,6 +1692,8 @@ func _goblin_tint(visual_id: int = Units.VISUAL_GOBLIN) -> Color:
 		return tank_tint.darkened(0.08) if visual_rng.randf() < 0.12 else tank_tint
 	if visual_id == Units.VISUAL_SAPPER:
 		return Color(0.94, visual_rng.randf_range(0.55, 0.68), 0.43)
+	if visual_id == Units.VISUAL_GOBLIN_ARCHER:
+		return Color(0.72, 0.88, 0.64)
 	var base := Color(visual_rng.randf_range(0.74, 1.0), visual_rng.randf_range(0.84, 1.0), visual_rng.randf_range(0.66, 0.98))
 	return base.darkened(0.16) if visual_rng.randf() < 0.12 else base
 
@@ -1676,6 +1808,7 @@ func _upload_swarm(alpha: float) -> void:
 	var wob := waddle
 	var clock := gait_clock
 	var tank_count := 0
+	var archer_count := 0
 	for a in range(count):
 		var pa := previous[a]
 		var pos := positions[a]
@@ -1715,12 +1848,29 @@ func _upload_swarm(alpha: float) -> void:
 			tank_instance_buffer[tank_base + 10] = 1.0
 			tank_instance_buffer[tank_base + 11] = 1.0
 			tank_count += 1
+		elif visual_ids[a] == Units.VISUAL_GOBLIN_ARCHER and archer_multimesh != null:
+			var archer_base := archer_count * 12
+			archer_instance_buffer[archer_base] = fy_v
+			archer_instance_buffer[archer_base + 1] = fx_v
+			archer_instance_buffer[archer_base + 3] = x
+			archer_instance_buffer[archer_base + 4] = -fx_v
+			archer_instance_buffer[archer_base + 5] = fy_v
+			archer_instance_buffer[archer_base + 7] = y
+			archer_instance_buffer[archer_base + 8] = 1.0
+			archer_instance_buffer[archer_base + 9] = 1.0
+			archer_instance_buffer[archer_base + 10] = 1.0
+			archer_instance_buffer[archer_base + 11] = 1.0
+			archer_count += 1
 	multimesh.buffer = instance_buffer
 	multimesh.visible_instance_count = count
 	if tank_multimesh != null:
 		tank_multimesh.visible_instance_count = tank_count
 		if tank_count > 0:
 			tank_multimesh.buffer = tank_instance_buffer
+	if archer_multimesh != null:
+		archer_multimesh.visible_instance_count = archer_count
+		if archer_count > 0:
+			archer_multimesh.buffer = archer_instance_buffer
 	upload_ms = lerpf(upload_ms, float(Time.get_ticks_usec() - start) / 1000.0, 0.15)
 
 func _process(delta: float) -> void:

@@ -41,6 +41,12 @@ const WARBOSS_WARDEN_DPS := 3.0
 const WARBOSS_SOLDIER_DPS := 1.5
 const WARBOSS_TOWER_DPS := 1.2
 const ROCK_IMPACT_FX_TIME := 0.55
+const GOBLIN_ARCHER_ARROW_SPEED := 460.0
+const GOBLIN_ARCHER_ARROW_LIFETIME := 2.0
+const GOBLIN_ARCHER_ARROW_HIT_RADIUS := 20.0
+const SAPPER_MAX_TARGET_DISTANCE := 2700.0
+const SAPPER_APPROACH_PADDING := 7.0
+const SAPPER_APPROACH_RADIUS := 5.5
 
 @export_group("Custom Sprites")
 @export var archer_tower_texture: Texture2D
@@ -66,7 +72,10 @@ var wardens: Array[Dictionary] = []
 var barracks: Array[Dictionary] = []
 var soldiers: Array[Dictionary] = []
 var arrows: Array[Dictionary] = []
+var goblin_arrows: Array[Dictionary] = []
+var archer_wall_regions: Array = []
 var impacts: Array[Dictionary] = []
+var human_army: Node2D = null
 
 var running := false
 var range_multiplier := 1.0
@@ -79,6 +88,13 @@ var warboss_slash_aim := Vector2.RIGHT
 
 func _ready() -> void:
 	_load_custom_textures()
+	# Wall contours are static during a raid. Cache their layout-space polygons
+	# once instead of rebuilding region arrays for every Archer target scan.
+	if navigation != null and navigation.layout != null:
+		archer_wall_regions = navigation.layout.regions("Walls")
+
+func set_human_army(army: Node2D) -> void:
+	human_army = army
 
 func _find_texture(names: Array[String]) -> Texture2D:
 	for base in names:
@@ -127,6 +143,7 @@ func configure(markers: Array) -> void:
 	barracks.clear()
 	soldiers.clear()
 	arrows.clear()
+	goblin_arrows.clear()
 	for marker in markers:
 		var local_pos := to_local(marker.global_position)
 		if marker.kind == Marker.Kind.WARDEN:
@@ -220,6 +237,7 @@ func start_raid(range_scale: float = 1.0) -> void:
 	warboss_swing_timer = 0.0
 	warboss_slash = 0.0
 	arrows.clear()
+	goblin_arrows.clear()
 	impacts.clear()
 	navigation.clear_blockers()
 	for tower in towers:
@@ -259,6 +277,7 @@ func stop_raid() -> void:
 	warboss_swing_timer = 0.0
 	warboss_slash = 0.0
 	arrows.clear()
+	goblin_arrows.clear()
 	impacts.clear()
 	navigation.clear_blockers()
 	for tower in towers:
@@ -391,42 +410,190 @@ func rock_impact(point: Vector2, radius: float, damage: float, stun_time: float 
 			if d > 0.0:
 				hits += 1
 				dealt += d
+	# Rock Lobba and Sapper blast impacts affect the Kingdom's field army too.
+	if human_army != null and is_instance_valid(human_army) and human_army.has_method("damage_area"):
+		var human_hits: int = int(human_army.call("damage_area", human_army.to_local(point), radius, damage))
+		hits += human_hits
 	if dealt > 0.0:
 		defenders_damaged.emit(dealt, point)
 	if not fallen.is_empty():
 		defender_fallen.emit(fallen)
 	return hits
 
-## Returns the closest living tower, Warden, or barracks soldier in world space.
-## Sappers refresh this query periodically instead of searching every physics tick.
+## Finds the closest reachable approach point to a living defender/tower.
+## Targets outside the road network or behind an unapproachable wall are ignored;
+## Sappers keep following their route and rescan instead of standing idle.
 func nearest_sapper_target(from_global: Vector2) -> Vector2:
-	var best := Vector2.INF
+	if navigation == null:
+		return Vector2.INF
+	var origin := navigation.layout.to_local(from_global)
+	var best_point := Vector2.INF
 	var best_distance := INF
 	for tower in towers:
 		if not bool(tower.alive):
 			continue
-		var tower_world := to_global(tower.pos)
-		var tower_distance_sq := from_global.distance_squared_to(tower_world)
-		if tower_distance_sq < best_distance:
-			best_distance = tower_distance_sq
-			best = tower_world
+		var target_local := navigation.layout.to_local(to_global(tower.pos))
+		var approach := _sapper_approach_point(origin, target_local, 23.0)
+		if approach == Vector2.INF:
+			continue
+		var score := origin.distance_squared_to(approach)
+		if score < best_distance:
+			best_distance = score
+			best_point = approach
 	for warden in wardens:
 		if not bool(warden.alive):
 			continue
-		var warden_world := to_global(warden.pos)
-		var warden_distance_sq := from_global.distance_squared_to(warden_world)
-		if warden_distance_sq < best_distance:
-			best_distance = warden_distance_sq
-			best = warden_world
+		var target_local := navigation.layout.to_local(to_global(warden.pos))
+		var approach := _sapper_approach_point(origin, target_local, 18.0)
+		if approach == Vector2.INF:
+			continue
+		var score := origin.distance_squared_to(approach)
+		if score < best_distance:
+			best_distance = score
+			best_point = approach
 	for soldier in soldiers:
 		if not bool(soldier.alive):
 			continue
-		var soldier_world := to_global(soldier.pos)
-		var soldier_distance_sq := from_global.distance_squared_to(soldier_world)
-		if soldier_distance_sq < best_distance:
-			best_distance = soldier_distance_sq
-			best = soldier_world
+		var target_local := navigation.layout.to_local(to_global(soldier.pos))
+		var approach := _sapper_approach_point(origin, target_local, 12.0)
+		if approach == Vector2.INF:
+			continue
+		var score := origin.distance_squared_to(approach)
+		if score < best_distance:
+			best_distance = score
+			best_point = approach
+	return navigation.layout.to_global(best_point) if best_point != Vector2.INF else Vector2.INF
+
+func _sapper_approach_point(origin: Vector2, target: Vector2, target_radius: float) -> Vector2:
+	var bounds := Vector2(navigation.map_size)
+	if target.x < 0.0 or target.y < 0.0 or target.x > bounds.x or target.y > bounds.y:
+		return Vector2.INF
+	if origin.distance_to(target) > SAPPER_MAX_TARGET_DISTANCE:
+		return Vector2.INF
+	var base_radius := target_radius + SAPPER_APPROACH_RADIUS + SAPPER_APPROACH_PADDING
+	var best := Vector2.INF
+	var best_distance := INF
+	for ring in range(3):
+		var radius := base_radius + float(ring) * 15.0
+		for sample in range(12):
+			var angle := TAU * float(sample) / 12.0
+			var candidate := target + Vector2.RIGHT.rotated(angle) * radius
+			if not navigation.geometry.safe(candidate, SAPPER_APPROACH_RADIUS):
+				continue
+			if navigation.flow_at(candidate).length_squared() <= 0.05:
+				continue
+			if not _sapper_path_clear(origin, candidate):
+				continue
+			var distance_sq := origin.distance_squared_to(candidate)
+			if distance_sq < best_distance:
+				best_distance = distance_sq
+				best = candidate
 	return best
+
+func _sapper_path_clear(from_point: Vector2, to_point: Vector2) -> bool:
+	var distance := from_point.distance_to(to_point)
+	var steps := clampi(ceili(distance / 16.0), 2, 80)
+	for step in range(1, steps):
+		var sample := from_point.lerp(to_point, float(step) / float(steps))
+		if not navigation.geometry.safe(sample, SAPPER_APPROACH_RADIUS):
+			return false
+	return true
+
+func sapper_approach_still_valid(from_global: Vector2, approach_global: Vector2) -> bool:
+	if navigation == null or approach_global == Vector2.INF:
+		return false
+	var from_point: Vector2 = navigation.layout.to_local(from_global)
+	var approach_point: Vector2 = navigation.layout.to_local(approach_global)
+	var bounds := Vector2(navigation.map_size)
+	if approach_point.x < 0.0 or approach_point.y < 0.0 or approach_point.x >= bounds.x or approach_point.y >= bounds.y:
+		return false
+	if not navigation.geometry.safe(approach_point, SAPPER_APPROACH_RADIUS):
+		return false
+	return _sapper_path_clear(from_point, approach_point)
+
+func _archer_line_of_sight_clear(from_global: Vector2, target_global: Vector2) -> bool:
+	if navigation == null or navigation.layout == null:
+		return true
+	var from_point: Vector2 = navigation.layout.to_local(from_global)
+	var target_point: Vector2 = navigation.layout.to_local(target_global)
+	var bounds := Vector2(navigation.map_size)
+	if target_point.x < 0.0 or target_point.y < 0.0 or target_point.x >= bounds.x or target_point.y >= bounds.y:
+		return false
+	var wall_regions: Array = archer_wall_regions
+	if wall_regions.is_empty():
+		return true
+	var distance := from_point.distance_to(target_point)
+	var steps := clampi(ceili(distance / 10.0), 2, 80)
+	# Stop short of the tower itself: tower foundations can overlap their own wall.
+	for step in range(1, steps - 1):
+		var sample := from_point.lerp(target_point, float(step) / float(steps))
+		for wall_region in wall_regions:
+			var wall_points: PackedVector2Array = wall_region.get("points", PackedVector2Array())
+			if wall_points.size() >= 3 and Geometry2D.is_point_in_polygon(sample, wall_points):
+				return false
+	return true
+
+func nearest_archer_tower(from_global: Vector2, max_range: float) -> Vector2:
+	var best := Vector2.INF
+	var best_distance := max_range * max_range
+	for tower in towers:
+		if not bool(tower.alive):
+			continue
+		var tower_world: Vector2 = to_global(tower.pos)
+		var distance_sq: float = from_global.distance_squared_to(tower_world)
+		if distance_sq > best_distance:
+			continue
+		if not _archer_line_of_sight_clear(from_global, tower_world):
+			continue
+		best_distance = distance_sq
+		best = tower_world
+	return best
+
+func goblin_archer_shot(from_global: Vector2, target_global: Vector2, damage: float) -> bool:
+	if not running or damage <= 0.0 or target_global == Vector2.INF:
+		return false
+	goblin_arrows.append({
+		"pos": to_local(from_global),
+		"target": to_local(target_global),
+		"damage": damage,
+		"life": GOBLIN_ARCHER_ARROW_LIFETIME,
+	})
+	return true
+
+func _update_goblin_arrows(delta: float) -> void:
+	var i := 0
+	while i < goblin_arrows.size():
+		var arrow: Dictionary = goblin_arrows[i]
+		var pos: Vector2 = arrow.pos
+		var target: Vector2 = arrow.target
+		arrow.life = float(arrow.life) - delta
+		var distance := pos.distance_to(target)
+		if distance <= GOBLIN_ARCHER_ARROW_HIT_RADIUS or distance <= GOBLIN_ARCHER_ARROW_SPEED * delta:
+			var hit_tower: Dictionary = {}
+			var best_sq := GOBLIN_ARCHER_ARROW_HIT_RADIUS * GOBLIN_ARCHER_ARROW_HIT_RADIUS
+			for tower in towers:
+				if not bool(tower.alive):
+					continue
+				var tower_position: Vector2 = tower.pos
+				var d2: float = tower_position.distance_squared_to(target)
+				if d2 <= best_sq:
+					best_sq = d2
+					hit_tower = tower
+			if not hit_tower.is_empty():
+				var fallen := PackedVector2Array()
+				var dealt := _hurt_tower(hit_tower, float(arrow.damage), 0.0, fallen)
+				if dealt > 0.0:
+					defenders_damaged.emit(dealt, to_global(hit_tower.pos))
+				if not fallen.is_empty():
+					tower_kills += fallen.size()
+					defender_fallen.emit(fallen)
+			goblin_arrows.remove_at(i)
+			continue
+		if float(arrow.life) <= 0.0:
+			goblin_arrows.remove_at(i)
+			continue
+		arrow.pos = pos.move_toward(target, GOBLIN_ARCHER_ARROW_SPEED * delta)
+		i += 1
 
 func _update_warboss(delta: float) -> void:
 	if not swarm.warboss_active:
@@ -682,7 +849,9 @@ func _update_soldiers(delta: float) -> void:
 					soldier.blocker_id = -1
 					defender_fallen.emit(PackedVector2Array([pos_global]))
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if running and not goblin_arrows.is_empty():
+		_update_goblin_arrows(delta)
 	queue_redraw()
 	if fx != null:
 		fx.queue_redraw()
@@ -707,6 +876,12 @@ func _draw() -> void:
 		_draw_soldier(soldier)
 
 func _draw_overlay(canvas: CanvasItem) -> void:
+	for goblin_arrow in goblin_arrows:
+		var arrow_pos: Vector2 = goblin_arrow.pos
+		var arrow_target: Vector2 = goblin_arrow.target
+		var arrow_direction := (arrow_target - arrow_pos).normalized() if arrow_target.distance_squared_to(arrow_pos) > 0.01 else Vector2.RIGHT
+		canvas.draw_line(arrow_pos - arrow_direction * 9.0, arrow_pos, Color("c8e6a0"), 1.5, true)
+		canvas.draw_line(arrow_pos - arrow_direction * 9.0, arrow_pos - arrow_direction * 12.0 - arrow_direction.orthogonal() * 2.0, Color("f4edcf"), 1.0, true)
 	for arrow in arrows:
 		var pos := to_local(arrow.pos)
 		var target := to_local(arrow.target)

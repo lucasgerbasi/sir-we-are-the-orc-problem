@@ -4,7 +4,7 @@ const Abilities = preload("res://Abilities.gd")
 const Units = preload("res://Units.gd")
 
 const PATH := "user://raid_progress.cfg"
-const SAVE_VERSION := 9
+const SAVE_VERSION := 13
 const TREE_SIZE := Vector2(1600, 900)
 const TREE_CENTER := Vector2(800, 450)
 const MAPS := ["res://maps/Outpost.tscn", "res://maps/BriarPass.tscn", "res://maps/Citadel.tscn"]
@@ -15,6 +15,7 @@ const START_RESERVE := 5
 const MAX_RESERVE := 4000
 const MAX_TANK_ORC_CAP := 20
 const MAX_SAPPER_CAP := 30
+const MAX_GOBLIN_ARCHER_CAP := 16
 const DEBUG_RESOURCE_BALANCE := 999999
 const RECRUIT_BATCH := 5
 const LOADOUT_SIZE := 3
@@ -50,7 +51,8 @@ const BRANCH_LAYOUT := {
 }
 const NODES := {
 	"tank_orc": {"name": "Tank Orc", "kind": "major", "branch": "trophy", "pos": Vector2(1010, 300), "requires": "", "cost": 2, "max": 1, "glyph": "shield", "currency": "trophy", "desc": "Unlock Tank Orcs: slow, heavily armored bruisers that draw Archer, Warden and Knight attention. Each costs 20 Reserve."},
-	"sapper": {"name": "Sapper", "kind": "major", "branch": "trophy", "pos": Vector2(1135, 250), "requires": "", "cost": 2, "max": 1, "glyph": "bomb", "currency": "trophy", "desc": "Unlock Sappers: trailing demolition goblins that ignore Rally Banner, seek nearby defenders or towers, and explode on death. Each costs 8 Reserve."},
+	"sapper": {"name": "Sapper", "kind": "major", "branch": "trophy", "pos": Vector2(1135, 250), "requires": "", "cost": 2, "max": 1, "glyph": "bomb", "currency": "trophy", "desc": "Unlock Sappers: trailing demolition goblins that ignore Rally Banner, seek reachable defenders or towers, and explode on death. Each costs 8 Reserve."},
+	"goblin_archer": {"name": "Goblin Archer", "kind": "major", "branch": "trophy", "pos": Vector2(1250, 390), "requires": "", "cost": 2, "max": 1, "glyph": "bow", "currency": "trophy", "desc": "Unlock Goblin Archers: fragile ranged units that shoot nearby towers from the road, including towers outside the main route. Each costs 12 Reserve."},
 	"rock_lobber": {"name": "Rock Lobber", "kind": "major", "branch": "trophy", "pos": Vector2(800, 320), "requires": "", "cost": 2, "max": 1, "glyph": "rock", "currency": "trophy", "desc": "Unlock Rock Lobber: hurl a boulder at defenders to damage, stun and smash them."},
 	"warboss": {"name": "Waaagh!", "kind": "major", "branch": "trophy", "pos": Vector2(740, 215), "requires": "rock_lobber", "cost": 3, "max": 1, "glyph": "warboss", "currency": "trophy", "desc": "Unlock Waaagh!: summon a Warboss who cleaves defenders while the horde swirls around him."},
 	"warboss_roar": {"name": "Warboss Roar", "kind": "notable", "branch": "trophy", "pos": Vector2(635, 175), "requires": "warboss", "cost": 14, "max": 1, "glyph": "horn", "desc": "Waaagh! lasts 3 seconds longer."},
@@ -82,6 +84,7 @@ var reserve := START_RESERVE
 var deploy_count := -1
 var tank_orc_cap := 0
 var sapper_cap := 0
+var goblin_archer_cap := 0
 var level := 0
 var unlocked_level := 0
 var ranks: Dictionary = {}
@@ -104,6 +107,7 @@ func _reset_defaults() -> void:
 	deploy_count = -1
 	tank_orc_cap = 0
 	sapper_cap = 0
+	goblin_archer_cap = 0
 	level = 0
 	unlocked_level = 0
 	ranks.clear()
@@ -127,19 +131,35 @@ func load_state(should_save: bool = true) -> void:
 	# Read the dedicated section first and fall back to Slice 2.3/2.4 saves.
 	tank_orc_cap = clampi(int(config.get_value("warband", "tank_orc_cap", config.get_value("campaign", "tank_orc_cap", 0))), 0, MAX_TANK_ORC_CAP)
 	sapper_cap = clampi(int(config.get_value("warband", "sapper_cap", config.get_value("campaign", "sapper_cap", 0))), 0, MAX_SAPPER_CAP)
+	goblin_archer_cap = clampi(int(config.get_value("warband", "goblin_archer_cap", config.get_value("campaign", "goblin_archer_cap", 0))), 0, MAX_GOBLIN_ARCHER_CAP)
 	level = clampi(int(config.get_value("campaign", "level", 0)), 0, MAPS.size() - 1)
 	unlocked_level = clampi(int(config.get_value("campaign", "unlocked", 0)), level, MAPS.size() - 1)
 	var saved_ranks = config.get_value("campaign", "ranks", {})
 	if saved_ranks is Dictionary:
 		for id in saved_ranks:
 			_set_rank(str(id), int(saved_ranks[id]))
-	for skill in config.get_value("campaign", "skills", []):
-		if not ranks.has(str(skill)):
-			_set_rank(str(skill), 1)
+	var legacy_skills: Variant = config.get_value("campaign", "skills", [])
+	if legacy_skills is Array:
+		for skill_value in legacy_skills:
+			var skill_id := str(skill_value)
+			if NODES.has(skill_id) and node_rank(skill_id) <= 0:
+				_set_rank(skill_id, 1)
 	if not has("tank_orc"):
 		tank_orc_cap = 0
 	if not has("sapper"):
 		sapper_cap = 0
+	if not has("goblin_archer"):
+		goblin_archer_cap = 0
+	# Repair legacy/debug saves where an unlocked specialist was stored with a
+	# zero preferred cap. Grant one editable slot once; current saves retain an
+	# intentional zero selection.
+	if version < 13:
+		if has("tank_orc") and tank_orc_cap <= 0:
+			tank_orc_cap = 1
+		if has("sapper") and sapper_cap <= 0:
+			sapper_cap = 1
+		if has("goblin_archer") and goblin_archer_cap <= 0:
+			goblin_archer_cap = 1
 	deploy_count = clampi(int(config.get_value("warband", "deploy_count", config.get_value("campaign", "deploy_count", -1))), -1, reserve)
 	if version >= 3:
 		trophies = maxi(0, int(config.get_value("raid", "trophies", 0)))
@@ -175,6 +195,8 @@ func load_state(should_save: bool = true) -> void:
 	# Roster caps store the player's preferred composition. The effective
 	# deployable count is calculated against the selected budget at display/spawn
 	# time, so changing maps or budgets never silently erases the roster.
+	if version < SAVE_VERSION:
+		save_state()
 
 func _set_rank(id: String, value: int) -> void:
 	if not NODES.has(id):
@@ -213,11 +235,15 @@ func save_state() -> void:
 	# Warband settings are stored separately from map progression so every
 	# campaign map shares the same roster. Keep campaign mirrors for older builds.
 	config.set_value("warband", "deploy_count", deploy_count)
+	# Warband preferences are always saved as the player's current choices.
+	# Infinite resources must never snapshot or roll back unit composition.
 	config.set_value("warband", "tank_orc_cap", tank_orc_cap)
 	config.set_value("warband", "sapper_cap", sapper_cap)
+	config.set_value("warband", "goblin_archer_cap", goblin_archer_cap)
 	config.set_value("campaign", "deploy_count", deploy_count)
 	config.set_value("campaign", "tank_orc_cap", tank_orc_cap)
 	config.set_value("campaign", "sapper_cap", sapper_cap)
+	config.set_value("campaign", "goblin_archer_cap", goblin_archer_cap)
 	if config.save(save_path) != OK:
 		push_warning("Could not save campaign progress.")
 
@@ -225,7 +251,8 @@ func node_rank(id: String) -> int:
 	return int(ranks.get(id, 0))
 
 func has(id: String) -> bool:
-	return node_rank(id) > 0
+	# Older saves sometimes retain the skills list while rank data is missing.
+	return node_rank(id) > 0 or skills.has(id)
 
 func node_currency(id: String) -> String:
 	if not NODES.has(id):
@@ -245,15 +272,15 @@ func set_debug_infinite_resources(enabled_now: bool) -> void:
 			"bank": bank,
 			"trophies": trophies,
 			"reserve": reserve,
+			"selected_budget": selected_budget(),
 		}
+		# Filling Reserve for debugging must not silently enlarge a raid whose
+		# budget was set to "all current Reserve". selected_budget() reads this
+		# frozen value while the cheat is active; deploy_count itself is unchanged.
 		debug_infinite_resources = true
 		bank = DEBUG_RESOURCE_BALANCE
 		trophies = DEBUG_RESOURCE_BALANCE
 		reserve = MAX_RESERVE
-		if has("tank_orc"):
-			tank_orc_cap = MAX_TANK_ORC_CAP
-		if has("sapper"):
-			sapper_cap = MAX_SAPPER_CAP
 	else:
 		bank = int(debug_resource_snapshot.get("bank", bank))
 		trophies = int(debug_resource_snapshot.get("trophies", trophies))
@@ -268,6 +295,7 @@ func unlock_everything() -> void:
 	unlocked_level = MAPS.size() - 1
 	tank_orc_cap = MAX_TANK_ORC_CAP
 	sapper_cap = MAX_SAPPER_CAP
+	goblin_archer_cap = MAX_GOBLIN_ARCHER_CAP
 	# Keep the player's current campaign selection, loadout and clear history.
 	# All abilities are now available in the loadout picker and every map is open.
 	save_state()
@@ -300,6 +328,12 @@ func buy_node(id: String) -> bool:
 		else:
 			bank -= cost
 	_set_rank(id, node_rank(id) + 1)
+	# A Trophy unlock should be immediately usable in Warband. Previously the
+	# cap stayed at zero until the player pressed F7 or manually edited it.
+	if id == "sapper" and sapper_cap <= 0:
+		sapper_cap = 1
+	elif id == "goblin_archer" and goblin_archer_cap <= 0:
+		goblin_archer_cap = 1
 	save_state()
 	return true
 
@@ -468,6 +502,9 @@ func select_level(next: int) -> void:
 		save_state()
 
 func selected_budget() -> int:
+	if debug_infinite_resources:
+		var frozen_budget := int(debug_resource_snapshot.get("selected_budget", reserve))
+		return clampi(frozen_budget, 1, reserve)
 	return reserve if deploy_count < 0 else clampi(deploy_count, 1, reserve)
 
 func max_tank_orc_count(budget: int = -1) -> int:
@@ -492,13 +529,25 @@ func selected_sapper_count(budget: int = -1) -> int:
 		return 0
 	return mini(sapper_cap, max_sapper_count(budget))
 
+func max_goblin_archer_count(budget: int = -1) -> int:
+	var points := selected_budget() if budget < 0 else maxi(0, budget)
+	var remaining := points
+	remaining -= selected_tank_orc_count(points) * Units.reserve_cost(Units.TANK_ORC)
+	remaining -= selected_sapper_count(points) * Units.reserve_cost(Units.SAPPER)
+	return mini(MAX_GOBLIN_ARCHER_CAP, floori(float(maxi(0, remaining)) / float(maxi(1, Units.reserve_cost(Units.GOBLIN_ARCHER)))))
+
+func selected_goblin_archer_count(budget: int = -1) -> int:
+	if not has("goblin_archer"):
+		return 0
+	return mini(goblin_archer_cap, max_goblin_archer_count(budget))
+
 func selected_specialist_counts(budget: int = -1) -> Dictionary:
 	var points := selected_budget() if budget < 0 else maxi(0, budget)
-	# Higher-cost Tank Orcs are allocated first, then Sappers; unused Reserve
-	# automatically fills with regular Goblins.
+	# Allocate expensive front-line units first, then Sappers, then ranged Archers.
 	return {
 		Units.TANK_ORC: selected_tank_orc_count(points),
 		Units.SAPPER: selected_sapper_count(points),
+		Units.GOBLIN_ARCHER: selected_goblin_archer_count(points),
 	}
 
 func selected_goblin_count(budget: int = -1) -> int:
@@ -530,9 +579,11 @@ func selected_count() -> int:
 func set_deploy_budget(value: int) -> bool:
 	var next := clampi(value, 1, reserve)
 	var stored := -1 if next >= reserve else next
-	if deploy_count == stored:
+	if deploy_count == stored and (not debug_infinite_resources or int(debug_resource_snapshot.get("selected_budget", next)) == next):
 		return false
 	deploy_count = stored
+	if debug_infinite_resources:
+		debug_resource_snapshot["selected_budget"] = next
 	save_state()
 	return true
 
@@ -557,5 +608,15 @@ func set_sapper_cap(value: int) -> bool:
 	if next == sapper_cap:
 		return false
 	sapper_cap = next
+	save_state()
+	return true
+
+func set_goblin_archer_cap(value: int) -> bool:
+	if not has("goblin_archer"):
+		return false
+	var next := clampi(value, 0, MAX_GOBLIN_ARCHER_CAP)
+	if next == goblin_archer_cap:
+		return false
+	goblin_archer_cap = next
 	save_state()
 	return true
