@@ -80,7 +80,18 @@ func finish_raid() -> Dictionary:
 
 func cancel_raid() -> void:
 	raid_active = false
+	favor = START_FAVOR
+	max_favor = MAX_FAVOR
+	favor_generated = 0.0
+	favor_spent = 0.0
+	favor_overflow = 0.0
+	kills_by_type.clear()
+	raid_elapsed = 0.0
 	action_cooldowns.clear()
+	dispatch_recheck_timer = 0.0
+	troops_dispatched.clear()
+	dispatches_completed = 0
+	favor_changed.emit(favor, max_favor, "EARNED FROM KILLS")
 
 func _process(delta: float) -> void:
 	if not raid_active or delta <= 0.0:

@@ -25,6 +25,11 @@ var spawn_position := Vector2.ZERO
 var gate_half_width := 68.0
 var blockers: Dictionary = {}
 var blocker_items: Array[Dictionary] = []
+# Flat mirror of blocker_items used by the per-unit movement hot paths so they
+# avoid Dictionary lookups on every safe/engage/eject query.
+var blocker_positions := PackedVector2Array()
+var blocker_radii := PackedFloat32Array()
+var blocker_reaches := PackedFloat32Array()
 var next_blocker_id := 1
 var block_center := Vector2.ZERO
 var block_radius := 65.0
@@ -217,36 +222,64 @@ func add_blocker(pos: Vector2, radius: float, engage: float = 0.0) -> int:
 	var blocker := {"id": id, "pos": pos, "radius": radius, "engage": engage}
 	blockers[id] = blocker
 	blocker_items.append(blocker)
+	blocker_positions.append(pos)
+	blocker_radii.append(radius)
+	blocker_reaches.append(engage)
 	return id
 
 func update_blocker(id: int, pos: Vector2) -> void:
-	if blockers.has(id):
-		blockers[id].pos = pos
+	if not blockers.has(id):
+		return
+	blockers[id].pos = pos
+	_sync_blocker_cache()
+	for i in range(blocker_items.size()):
+		if int(blocker_items[i].id) == id:
+			blocker_positions[i] = pos
+			return
 
 func remove_blocker(id: int) -> void:
 	if not blockers.has(id):
 		return
 	blockers.erase(id)
+	_sync_blocker_cache()
 	for i in range(blocker_items.size()):
 		if int(blocker_items[i].id) == id:
 			blocker_items.remove_at(i)
+			blocker_positions.remove_at(i)
+			blocker_radii.remove_at(i)
+			blocker_reaches.remove_at(i)
 			break
 
 func clear_blockers() -> void:
 	blockers.clear()
 	blocker_items.clear()
+	blocker_positions.clear()
+	blocker_radii.clear()
+	blocker_reaches.clear()
 	next_blocker_id = 1
 
+func _sync_blocker_cache() -> void:
+	if blocker_positions.size() == blocker_items.size():
+		return
+	blocker_positions.resize(blocker_items.size())
+	blocker_radii.resize(blocker_items.size())
+	blocker_reaches.resize(blocker_items.size())
+	for i in range(blocker_items.size()):
+		var blocker: Dictionary = blocker_items[i]
+		blocker_positions[i] = blocker.pos
+		blocker_radii[i] = float(blocker.radius)
+		blocker_reaches[i] = float(blocker.engage)
+
 func blocker_engage(p: Vector2) -> Vector2:
+	_sync_blocker_cache()
 	var best := Vector2.INF
 	var best_d := INF
-	var items := blocker_items
-	for i in range(items.size()):
-		var blocker: Dictionary = items[i]
-		var reach: float = float(blocker.engage)
+	var count := blocker_positions.size()
+	for i in range(count):
+		var reach: float = blocker_reaches[i]
 		if reach <= 0.0:
 			continue
-		var target: Vector2 = blocker.pos
+		var target: Vector2 = blocker_positions[i]
 		if absf(p.x - target.x) > reach or absf(p.y - target.y) > reach:
 			continue
 		var d := p.distance_squared_to(target)
@@ -258,13 +291,13 @@ func blocker_engage(p: Vector2) -> Vector2:
 	return best
 
 func eject_from_blockers(p: Vector2, radius: float) -> Vector2:
+	_sync_blocker_cache()
 	var push := Vector2.ZERO
 	var hit := false
-	var items := blocker_items
-	for i in range(items.size()):
-		var blocker: Dictionary = items[i]
-		var min_d: float = float(blocker.radius) + radius + 0.5
-		var bp: Vector2 = blocker.pos
+	var count := blocker_positions.size()
+	for i in range(count):
+		var min_d: float = blocker_radii[i] + radius + 0.5
+		var bp: Vector2 = blocker_positions[i]
 		var dx := p.x - bp.x
 		var dy := p.y - bp.y
 		if absf(dx) >= min_d or absf(dy) >= min_d:
@@ -289,11 +322,11 @@ func eject_from_blockers(p: Vector2, radius: float) -> Vector2:
 func _safe(p: Vector2, radius: float = BALL_RADIUS) -> bool:
 	if blocked and p.distance_squared_to(block_center) < (block_radius + radius) * (block_radius + radius):
 		return false
-	var items := blocker_items
-	for i in range(items.size()):
-		var blocker: Dictionary = items[i]
-		var r: float = float(blocker.radius) + radius
-		var bp: Vector2 = blocker.pos
+	_sync_blocker_cache()
+	var count := blocker_positions.size()
+	for i in range(count):
+		var r: float = blocker_radii[i] + radius
+		var bp: Vector2 = blocker_positions[i]
 		if absf(p.x - bp.x) < r and absf(p.y - bp.y) < r and p.distance_squared_to(bp) < r * r:
 			return false
 	return geometry.safe(p, radius)
@@ -301,11 +334,11 @@ func _safe(p: Vector2, radius: float = BALL_RADIUS) -> bool:
 func safe_fast(p: Vector2, radius: float = BALL_RADIUS) -> bool:
 	if blocked and p.distance_squared_to(block_center) < (block_radius + radius) * (block_radius + radius):
 		return false
-	var items := blocker_items
-	for i in range(items.size()):
-		var blocker: Dictionary = items[i]
-		var r: float = float(blocker.radius) + radius
-		var bp: Vector2 = blocker.pos
+	_sync_blocker_cache()
+	var count := blocker_positions.size()
+	for i in range(count):
+		var r: float = blocker_radii[i] + radius
+		var bp: Vector2 = blocker_positions[i]
 		if absf(p.x - bp.x) < r and absf(p.y - bp.y) < r and p.distance_squared_to(bp) < r * r:
 			return false
 	var mw: int = geometry.mask_size.x
@@ -339,10 +372,12 @@ func flow_at(p: Vector2) -> Vector2:
 				return samples[n]
 	return Vector2.ZERO
 
+const SLIDE_ANGLES := [-1.25, -0.85, -0.45, 0.45, 0.85, 1.25]
+
 func slide_step(p: Vector2, motion: Vector2, radius: float, goal: Vector2) -> Vector2:
 	var best := p
 	var score := -INF
-	for angle in [-1.25, -0.85, -0.45, 0.45, 0.85, 1.25]:
+	for angle in SLIDE_ANGLES:
 		var candidate := motion.rotated(angle) * cos(angle)
 		if safe_fast(p + candidate, radius):
 			var value := candidate.dot(goal)

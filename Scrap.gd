@@ -1,6 +1,6 @@
 extends MultiMeshInstance2D
 
-const SwarmType = preload("res://Swarm.gd")
+const SwarmType = preload("res://SwarmGPU.gd")
 const CAPACITY := 4000
 const VISUAL_CAP := 400
 const HASH_SIZE := 48.0

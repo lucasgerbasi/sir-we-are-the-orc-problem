@@ -78,6 +78,7 @@ var impacts: Array[Dictionary] = []
 var human_army: Node2D = null
 
 var running := false
+var sim_ms := 0.0
 var range_multiplier := 1.0
 var tower_kills := 0
 var knight_kills := 0
@@ -306,6 +307,7 @@ func stop_raid() -> void:
 	queue_redraw()
 
 func _physics_process(delta: float) -> void:
+	var start_usec := Time.get_ticks_usec()
 	for tower in towers:
 		tower.recoil = maxf(0.0, float(tower.recoil) - delta)
 		tower.stun = maxf(0.0, float(tower.stun) - delta)
@@ -333,6 +335,7 @@ func _physics_process(delta: float) -> void:
 	_update_soldiers(delta)
 	if swarm != null:
 		swarm.process_pending_sapper_explosions()
+	sim_ms = lerpf(sim_ms, float(Time.get_ticks_usec() - start_usec) / 1000.0, 0.15)
 
 func _hurt_tower(tower: Dictionary, amount: float, stun: float, fallen: PackedVector2Array) -> float:
 	if not bool(tower.alive) or amount <= 0.0:
@@ -533,7 +536,7 @@ func _archer_line_of_sight_clear(from_global: Vector2, target_global: Vector2) -
 				return false
 	return true
 
-func nearest_archer_tower(from_global: Vector2, max_range: float) -> Vector2:
+func nearest_archer_target(from_global: Vector2, max_range: float) -> Vector2:
 	var best := Vector2.INF
 	var best_distance := max_range * max_range
 	for tower in towers:
@@ -547,7 +550,22 @@ func nearest_archer_tower(from_global: Vector2, max_range: float) -> Vector2:
 			continue
 		best_distance = distance_sq
 		best = tower_world
+	# Wardens are valid siege targets too: archers use their bows against them.
+	for warden in wardens:
+		if not bool(warden.alive):
+			continue
+		var warden_world: Vector2 = to_global(warden.pos)
+		var distance_sq: float = from_global.distance_squared_to(warden_world)
+		if distance_sq > best_distance:
+			continue
+		if not _archer_line_of_sight_clear(from_global, warden_world):
+			continue
+		best_distance = distance_sq
+		best = warden_world
 	return best
+
+func nearest_archer_tower(from_global: Vector2, max_range: float) -> Vector2:
+	return nearest_archer_target(from_global, max_range)
 
 func goblin_archer_shot(from_global: Vector2, target_global: Vector2, damage: float) -> bool:
 	if not running or damage <= 0.0 or target_global == Vector2.INF:
@@ -570,6 +588,7 @@ func _update_goblin_arrows(delta: float) -> void:
 		var distance := pos.distance_to(target)
 		if distance <= GOBLIN_ARCHER_ARROW_HIT_RADIUS or distance <= GOBLIN_ARCHER_ARROW_SPEED * delta:
 			var hit_tower: Dictionary = {}
+			var hit_warden: Dictionary = {}
 			var best_sq := GOBLIN_ARCHER_ARROW_HIT_RADIUS * GOBLIN_ARCHER_ARROW_HIT_RADIUS
 			for tower in towers:
 				if not bool(tower.alive):
@@ -579,6 +598,16 @@ func _update_goblin_arrows(delta: float) -> void:
 				if d2 <= best_sq:
 					best_sq = d2
 					hit_tower = tower
+					hit_warden = {}
+			for warden in wardens:
+				if not bool(warden.alive):
+					continue
+				var warden_position: Vector2 = warden.pos
+				var d2: float = warden_position.distance_squared_to(target)
+				if d2 <= best_sq:
+					best_sq = d2
+					hit_tower = {}
+					hit_warden = warden
 			if not hit_tower.is_empty():
 				var fallen := PackedVector2Array()
 				var dealt := _hurt_tower(hit_tower, float(arrow.damage), 0.0, fallen)
@@ -586,6 +615,13 @@ func _update_goblin_arrows(delta: float) -> void:
 					defenders_damaged.emit(dealt, to_global(hit_tower.pos))
 				if not fallen.is_empty():
 					tower_kills += fallen.size()
+					defender_fallen.emit(fallen)
+			elif not hit_warden.is_empty():
+				var fallen := PackedVector2Array()
+				var dealt := _hurt_warden(hit_warden, float(arrow.damage), 0.0, fallen)
+				if dealt > 0.0:
+					defenders_damaged.emit(dealt, to_global(hit_warden.pos))
+				if not fallen.is_empty():
 					defender_fallen.emit(fallen)
 			goblin_arrows.remove_at(i)
 			continue

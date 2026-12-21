@@ -45,6 +45,7 @@ func _run() -> void:
 	await _test_sapper_detonation()
 	await _test_raid_hud()
 	await _test_banner_and_camp()
+	await _test_reported_fixes()
 	await _test_warboss_and_horde()
 	print("")
 	if failures == 0:
@@ -251,7 +252,7 @@ func _test_human_army_and_kingdom_credit() -> void:
 	var sapper_probe_world: Vector2 = main.navigation.layout.to_global(main.navigation.spawn_position)
 	check(not main.defenses.sapper_approach_still_valid(sapper_probe_world, outside_map_world), "Sapper approach validation rejects out-of-bounds target points")
 	var prior_human_count: int = main.human_army.count
-	var dispatched_men := main.human_army.dispatch_troops(HumanUnits.MEN_AT_ARMS, 1, main.navigation.gate_position)
+	var dispatched_men: int = main.human_army.dispatch_troops(HumanUnits.MEN_AT_ARMS, 1, main.navigation.gate_position)
 	if dispatched_men > 0:
 		var lobba_men_uid: int = main.human_army.uids[prior_human_count]
 		var lobba_men_position: Vector2 = main.human_army.unit_position(lobba_men_uid)
@@ -292,13 +293,13 @@ func _test_human_army_and_kingdom_credit() -> void:
 	main.human_army._physics_process(1.0 / 30.0)
 	check(not main.swarm.uid_to_index.has(enemy_uid) and is_equal_approx(main.kingdom.favor, 6.0), "human troops kill Goblins through the shared damage path and earn Favor")
 	main.kingdom.award_kills({Units.GOBLIN: 40})
-	var before_dispatch := main.human_army.active_count()
+	var before_dispatch: int = main.human_army.active_count()
 	var plan: Dictionary = main.kingdom.evaluate_dispatch(main.human_army.count_unit_type(HumanUnits.LEVY), main.human_army.count_unit_type(HumanUnits.MEN_AT_ARMS), before_dispatch, 10, 2.0)
 	main._attempt_kingdom_dispatch(plan)
 	check(main.human_army.active_count() == before_dispatch + 3, "Kingdom buys and spawns a Levy reinforcement batch after earning enough Favor")
 	check(is_equal_approx(main.kingdom.favor_spent, 20.0) and is_equal_approx(main.kingdom.favor, 26.0), "successful reinforcement dispatch spends the configured Royal Favor")
 	main.kingdom.award_kills({Units.GOBLIN: 20})
-	var after_levies := main.human_army.active_count()
+	var after_levies: int = main.human_army.active_count()
 	var elite_plan: Dictionary = main.kingdom.evaluate_dispatch(main.human_army.count_unit_type(HumanUnits.LEVY), main.human_army.count_unit_type(HumanUnits.MEN_AT_ARMS), after_levies, 10, 1.1)
 	main._attempt_kingdom_dispatch(elite_plan)
 	check(main.human_army.active_count() == after_levies + 2, "Kingdom also dispatches a Men-at-Arms batch when its Favor and composition allow it")
@@ -312,7 +313,7 @@ func _test_human_army_and_kingdom_credit() -> void:
 	main.swarm._physics_process(1.0 / 30.0)
 	check(main.human_army.health[human_target_index] < human_hp_before, "Goblin units retaliate against nearby human troops")
 	var fallen_troop_uid: int = main.human_army.uids[1]
-	var stains_before := main.blood.count
+	var stains_before: int = main.blood.count
 	main.human_army.damage_uid(fallen_troop_uid, main.human_army.health[1])
 	check(main.human_army.unit_position(fallen_troop_uid) == Vector2.INF and main.blood.count == stains_before + 1, "human troops can die and leave battlefield feedback")
 	main.human_army._physics_process(1.0 / 30.0)
@@ -687,9 +688,9 @@ func _test_warden_aim() -> void:
 	check(swarm.best_arc_direction(center, 44.0, 1.35, Vector2.RIGHT) == Vector2.INF, "no unit in reach returns no Warden direction")
 	swarm.start_raid(4, 1.0, 0, 0, {Units.TANK_ORC: 2})
 	check(swarm.count == 2 and swarm.spawned == 2 and swarm.unit_types[0] == Units.TANK_ORC and swarm.unit_types[1] == Units.TANK_ORC, "mixed raid composition pre-spawns the selected Tank Orcs")
-	var tank_spawn_uid := swarm.uids[0]
+	var tank_spawn_uid: int = swarm.uids[0]
 	check(swarm.damage_goblin(tank_spawn_uid, 2.0, true) and swarm.uid_to_index.has(tank_spawn_uid), "Archer one-shot flag deals damage but does not instantly kill an armored Tank Orc")
-	var tank_spawn_pos := swarm.goblin_position(tank_spawn_uid)
+	var tank_spawn_pos: Vector2 = swarm.goblin_position(tank_spawn_uid)
 	swarm.damage_arc(tank_spawn_pos - Vector2(8, 0), Vector2.RIGHT, 20.0, PI, 2.0, -1, true)
 	check(swarm.uid_to_index.has(tank_spawn_uid), "Warden one-shot flag also respects Tank Orc armor")
 	for frame in range(5):
@@ -941,17 +942,17 @@ func _test_banner_and_camp() -> void:
 	main.progress.trophies = 2
 	check(main.progress.buy_node("tank_orc"), "Tank Orc unlock can be purchased in progression")
 	main.camp.refresh()
-	check(not main.camp.tank_orc_plus.disabled and main.camp.tank_orc_count.text == "0/0", "Warband exposes the unlocked Tank Orc selector when the budget can afford one")
+	check(not main.camp.tank_orc_plus.disabled and main.camp.tank_orc_count.text == "0/20", "Warband exposes the unlocked Tank Orc selector when the budget can afford one")
 	main.camp._adjust_tank_orc_cap(2)
-	check(main.progress.tank_orc_cap == 2 and main.camp.tank_orc_count.text == "2/2", "Warband +/- controls spend 40 Reserve on two Tank Orcs")
+	check(main.progress.tank_orc_cap == 2 and main.camp.tank_orc_count.text == "2/20", "Warband +/- controls spend 40 Reserve on two Tank Orcs")
 	check(main.camp.composition_label.text.contains("60 Goblins") and main.camp.composition_label.text.contains("62 units"), "Warband fills leftover Reserve with regular Goblins")
 	main.camp._adjust_tank_orc_cap(-2)
 	main.progress.trophies = 2
 	check(main.progress.buy_node("sapper"), "Sapper unlock can be purchased in progression")
 	main.camp.refresh()
-	check(not main.camp.sapper_plus.disabled and main.camp.sapper_count.text == "0/0", "Warband exposes the Sapper preference selector after unlocking it")
+	check(not main.camp.sapper_plus.disabled and main.camp.sapper_count.text == "1/30", "Warband exposes the Sapper preference selector after unlocking it")
 	main.camp._adjust_sapper_cap(2)
-	check(main.progress.sapper_cap == 2 and main.camp.sapper_count.text == "2/2", "Sapper preference is retained as a global roster cap")
+	check(main.progress.sapper_cap == 3 and main.camp.sapper_count.text == "3/30", "Sapper preference is retained as a global roster cap")
 	var before: int = main.progress.reserve
 	main.progress.bank = main.progress.recruit_cost()
 	main.camp._recruit()
@@ -1035,6 +1036,138 @@ func _test_banner_and_camp() -> void:
 	check(main.defenses.impacts.size() > 0, "Rock Lobber spawns a boulder impact FX")
 	check(main.swarm.count == goblin_count, "Rock Lobber does not kill the player's own goblins")
 	check(main.hud.ability_bar.cooldown_left[1] > 0.0, "Rock Lobber starts its cooldown")
+	main.queue_free()
+	await process_frame
+
+func _test_reported_fixes() -> void:
+	print("Reported fixes: draw order, Men-at-Arms size, Warband sliders, archer wardens, pause/cancel")
+	var main = (load("res://main.tscn") as PackedScene).instantiate()
+	main.save_progress = false
+	main.start_level = 0
+	root.add_child(main)
+	await process_frame
+	await process_frame
+
+	# Draw order: horde below defenses and human troops; FX stay readable above.
+	var swarm_z: int = main.swarm.z_index
+	var defenses_z: int = main.defenses.z_index
+	var humans_z: int = main.human_army.z_index
+	check(defenses_z > swarm_z, "defenses draw above the goblin horde")
+	check(humans_z > swarm_z, "Kingdom human troops draw above the goblin horde")
+	var swarm_fx: Node2D = main.swarm.get_node("FX")
+	var defense_fx: Node2D = main.defenses.get_node("FX")
+	check(swarm_z + swarm_fx.z_index > maxi(defenses_z, humans_z), "goblin combat FX draw above defenders and humans")
+	check(defenses_z + defense_fx.z_index > swarm_z, "defense combat FX draw above the horde")
+	var tank_renderer = main.swarm.get_node_or_null("TankOrcRenderer")
+	var archer_renderer = main.swarm.get_node_or_null("GoblinArcherRenderer")
+	check(tank_renderer == null or swarm_z + tank_renderer.z_index <= mini(defenses_z, humans_z), "Tank Orc sprites stay below defenses and human troops")
+	check(archer_renderer == null or swarm_z + archer_renderer.z_index <= mini(defenses_z, humans_z), "Goblin Archer sprites stay below defenses and human troops")
+
+	# Men-at-Arms should read at a similar scale to knights instead of tiny tokens.
+	var quad: QuadMesh = main.human_army.multimesh.mesh as QuadMesh
+	var human_texture: Texture2D = main.human_army.texture
+	var texture_ratio: float = float(human_texture.get_width()) / float(maxi(1, human_texture.get_height()))
+	var men_scale: float = float(HumanUnits.get_definition(HumanUnits.MEN_AT_ARMS).get("visual_scale", 1.0))
+	check(quad != null and quad.size.y >= 26.0 and is_equal_approx(quad.size.x / quad.size.y, texture_ratio), "Men-at-Arms sprite quad preserves texture aspect and uses a larger height")
+	check(quad != null and quad.size.y * men_scale >= 28.0, "Men-at-Arms render at a knight-like visual scale")
+
+	# Warband specialist rows expose sliders alongside the +/- buttons.
+	main._open_camp("warband")
+	await process_frame
+	check(not main.camp.tank_orc_slider.editable and not main.camp.sapper_slider.editable and not main.camp.goblin_archer_slider.editable, "locked specialist sliders are disabled")
+	main.progress.trophies = 6
+	check(main.progress.buy_node("tank_orc") and main.progress.buy_node("sapper") and main.progress.buy_node("goblin_archer"), "specialist Trophy unlocks can be purchased for slider checks")
+	main.camp.refresh()
+	check(main.camp.tank_orc_slider.editable and main.camp.sapper_slider.editable and main.camp.goblin_archer_slider.editable, "unlocked specialist sliders become editable")
+	main.camp.tank_orc_slider.value = 3.0
+	check(main.progress.tank_orc_cap == 3 and is_equal_approx(main.camp.tank_orc_slider.value, 3.0) and main.camp.tank_orc_count.text == "3/20", "Tank Orc slider updates the preferred cap and label")
+	main.camp.sapper_slider.value = 5.0
+	check(main.progress.sapper_cap == 5 and is_equal_approx(main.camp.sapper_slider.value, 5.0) and main.camp.sapper_count.text == "5/30", "Sapper slider updates the preferred cap and label")
+	main.camp.goblin_archer_slider.value = 4.0
+	check(main.progress.goblin_archer_cap == 4 and is_equal_approx(main.camp.goblin_archer_slider.value, 4.0) and main.camp.goblin_archer_count.text == "4/16", "Goblin Archer slider updates the preferred cap and label")
+	main.camp._adjust_tank_orc_cap(-1)
+	check(main.progress.tank_orc_cap == 2 and is_equal_approx(main.camp.tank_orc_slider.value, 2.0), "Tank Orc +/- buttons stay in sync with the slider")
+	main._close_camp()
+	await process_frame
+
+	# Goblin Archers can target and kill wardens, not only archer towers.
+	main._prepare_raid()
+	main._start_raid()
+	await process_frame
+	var tower_alive: Array = []
+	for tower in main.defenses.towers:
+		tower_alive.append(bool(tower.alive))
+		tower.alive = false
+	var warden = main.defenses.wardens[0]
+	var warden_world: Vector2 = main.defenses.to_global(warden.pos)
+	var probe_from: Vector2 = warden_world + Vector2(4.0, 0.0)
+	var archer_target: Vector2 = main.defenses.nearest_archer_target(probe_from, SwarmScript.ARCHER_RANGE)
+	check(archer_target.distance_to(warden_world) < 1.0, "Goblin Archer target scan includes living wardens in range")
+	var warden_hp := float(warden.health)
+	check(main.defenses.goblin_archer_shot(probe_from, warden_world, 1.0), "Goblin Archer arrow launches at a warden target")
+	main.defenses._update_goblin_arrows(0.05)
+	check(is_equal_approx(float(warden.health), maxf(0.0, warden_hp - 1.0)), "Goblin Archer arrows damage wardens")
+	warden.health = 0.25
+	var blood_before: int = main.blood.count
+	var knight_kills_before: int = main.defenses.knight_kills
+	main.defenses.goblin_archer_shot(probe_from, warden_world, 1.0)
+	main.defenses._update_goblin_arrows(0.05)
+	check(not bool(warden.alive) and main.blood.count == blood_before + 1 and main.defenses.knight_kills == knight_kills_before, "a Goblin Archer arrow can fell a warden and report the fallen defender without counting a knight kill")
+	# The Swarm's archer firing loop itself routes through the warden target scan.
+	var warden2 = main.defenses.wardens[1]
+	var warden2_world: Vector2 = main.defenses.to_global(warden2.pos)
+	var archer_world := Vector2.INF
+	for offset in [Vector2(30.0, 0.0), Vector2(-30.0, 0.0), Vector2(0.0, 30.0), Vector2(0.0, -30.0), Vector2(45.0, 0.0), Vector2(-45.0, 0.0)]:
+		var candidate: Vector2 = warden2_world + offset
+		if main.navigation.geometry.safe(main.navigation.layout.to_local(candidate), 8.0) and main.defenses._archer_line_of_sight_clear(candidate, warden2_world):
+			archer_world = candidate
+			break
+	if archer_world != Vector2.INF:
+		main.swarm.clear_swarm()
+		main.swarm.running = true
+		main.swarm.target = 1
+		main.swarm.spawned = 1
+		main.swarm._append_unit(main.swarm.to_local(archer_world), Units.GOBLIN_ARCHER)
+		main.swarm.archer_scan_timers[0] = 0.0
+		main.swarm.archer_attack_cooldowns[0] = 0.0
+		var arrows_before: int = main.defenses.goblin_arrows.size()
+		main.swarm._physics_process(1.0 / 30.0)
+		check(main.defenses.goblin_arrows.size() > arrows_before, "Goblin Archers fire their bow when the nearest target is a warden")
+	else:
+		check(false, "a clear archer firing position exists near a warden")
+	for tower_index in range(main.defenses.towers.size()):
+		main.defenses.towers[tower_index].alive = tower_alive[tower_index]
+
+	# Pause freezes the raid and Cancel Raid returns to READY without credit.
+	main._prepare_raid()
+	main._start_raid()
+	await process_frame
+	await physics_frame
+	var elapsed_before: float = main.raid_elapsed
+	var sim_before: float = main.swarm.sim_time
+	var pause_event := InputEventKey.new()
+	pause_event.keycode = KEY_P
+	pause_event.pressed = true
+	main._unhandled_key_input(pause_event)
+	await process_frame
+	check(paused and main.hud.paused and main.hud.pause_overlay.visible, "P pauses the raid and shows the pause overlay")
+	await physics_frame
+	await physics_frame
+	check(is_equal_approx(main.raid_elapsed, elapsed_before) and is_equal_approx(main.swarm.sim_time, sim_before), "paused raid stops advancing simulation and raid timers")
+	main._resume_raid()
+	check(not paused and not main.hud.paused and not main.hud.pause_overlay.visible, "resuming closes the pause overlay")
+	await physics_frame
+	check(main.raid_elapsed > elapsed_before and main.swarm.sim_time > sim_before, "resuming continues the raid")
+	var bank_before: int = main.progress.bank
+	var trophies_before: int = main.progress.trophies
+	main.raid_earned = 40
+	main._pause_raid()
+	main._cancel_raid()
+	check(not paused and main.phase == main.RaidPhase.READY, "Cancel Raid unpauses and returns to READY")
+	check(main.swarm.count == 0 and main.human_army.count == 0 and not main.defenses.running, "Cancel Raid clears the horde, human army and defense simulation")
+	check(main.progress.bank == bank_before and main.progress.trophies == trophies_before and not main.progress.is_cleared(0), "Cancel Raid awards no Scrap, Trophies or map clear")
+	check(is_equal_approx(main.kingdom.favor, 0.0) and not main.kingdom.raid_active, "Cancel Raid discards Royal Favor progress")
+	check(not main.hud.pause_overlay.visible and main.hud.top_bar.visible and not main.hud.result_panel.visible, "Cancel Raid returns to the ready HUD without a result panel")
 	main.queue_free()
 	await process_frame
 

@@ -10,7 +10,6 @@
 [sub_resource type="Theme" id="Theme_rqugq"]
 
 [node name="WarCamp" type="Control" unique_id=1269534871]
-visible = false
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -160,12 +159,12 @@ min_value = 1.0
 max_value = 5.0
 value = 5.0
 
-[node name="BudgetHintLabel" type="Label" parent="WarbandScroll/Card/Column"]
+[node name="BudgetHintLabel" type="Label" parent="WarbandScroll/Card/Column" unique_id=1292117759]
 layout_mode = 2
 theme_type_variation = &"SmallLabel"
 text = "1 Reserve = 1 Goblin. Unused points automatically fill with Goblins."
 
-[node name="CompositionLabel" type="Label" parent="WarbandScroll/Card/Column"]
+[node name="CompositionLabel" type="Label" parent="WarbandScroll/Card/Column" unique_id=603502934]
 layout_mode = 2
 text = "Army: 5 Goblins + 0 Tank Orcs = 5 units"
 
@@ -178,6 +177,13 @@ theme_override_constants/separation = 8
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Tank Orcs: Locked (2 Trophies in Arsenal)"
+
+[node name="TankOrcSlider" type="HSlider" parent="WarbandScroll/Card/Column/TankOrcRow" unique_id=1798876390]
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+max_value = 20.0
 
 [node name="TankOrcMinus" type="Button" parent="WarbandScroll/Card/Column/TankOrcRow" unique_id=1839204323]
 custom_minimum_size = Vector2(36, 30)
@@ -197,73 +203,87 @@ layout_mode = 2
 focus_mode = 0
 text = "+"
 
-[node name="ArsenalPanel" type="PanelContainer" parent="." unique_id=1695109762]
-[node name="SapperRow" type="HBoxContainer" parent="WarbandScroll/Card/Column"]
+[node name="SapperRow" type="HBoxContainer" parent="WarbandScroll/Card/Column" unique_id=1753801530]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="SapperLabel" type="Label" parent="WarbandScroll/Card/Column/SapperRow"]
+[node name="SapperLabel" type="Label" parent="WarbandScroll/Card/Column/SapperRow" unique_id=2032373683]
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Sappers: Locked (2 Trophies in Arsenal)"
 
-[node name="SapperMinus" type="Button" parent="WarbandScroll/Card/Column/SapperRow"]
+[node name="SapperSlider" type="HSlider" parent="WarbandScroll/Card/Column/SapperRow" unique_id=2116986611]
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+max_value = 30.0
+
+[node name="SapperMinus" type="Button" parent="WarbandScroll/Card/Column/SapperRow" unique_id=1242603145]
 custom_minimum_size = Vector2(36, 30)
 layout_mode = 2
 focus_mode = 0
 text = "-"
 
-[node name="SapperCount" type="Label" parent="WarbandScroll/Card/Column/SapperRow"]
+[node name="SapperCount" type="Label" parent="WarbandScroll/Card/Column/SapperRow" unique_id=1913732250]
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
 text = "0"
 horizontal_alignment = 1
 
-[node name="SapperPlus" type="Button" parent="WarbandScroll/Card/Column/SapperRow"]
+[node name="SapperPlus" type="Button" parent="WarbandScroll/Card/Column/SapperRow" unique_id=1102371809]
 custom_minimum_size = Vector2(36, 30)
 layout_mode = 2
 focus_mode = 0
 text = "+"
 
-[node name="GoblinArcherRow" type="HBoxContainer" parent="WarbandScroll/Card/Column"]
+[node name="GoblinArcherRow" type="HBoxContainer" parent="WarbandScroll/Card/Column" unique_id=1770004828]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="GoblinArcherLabel" type="Label" parent="WarbandScroll/Card/Column/GoblinArcherRow"]
+[node name="GoblinArcherLabel" type="Label" parent="WarbandScroll/Card/Column/GoblinArcherRow" unique_id=743612978]
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Goblin Archers: Locked (2 Trophies in Arsenal)"
 
-[node name="GoblinArcherMinus" type="Button" parent="WarbandScroll/Card/Column/GoblinArcherRow"]
+[node name="GoblinArcherSlider" type="HSlider" parent="WarbandScroll/Card/Column/GoblinArcherRow" unique_id=84347383]
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+max_value = 16.0
+
+[node name="GoblinArcherMinus" type="Button" parent="WarbandScroll/Card/Column/GoblinArcherRow" unique_id=1548552333]
 custom_minimum_size = Vector2(36, 30)
 layout_mode = 2
 focus_mode = 0
 text = "-"
 
-[node name="GoblinArcherCount" type="Label" parent="WarbandScroll/Card/Column/GoblinArcherRow"]
+[node name="GoblinArcherCount" type="Label" parent="WarbandScroll/Card/Column/GoblinArcherRow" unique_id=659427356]
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
 text = "0"
 horizontal_alignment = 1
 
-[node name="GoblinArcherPlus" type="Button" parent="WarbandScroll/Card/Column/GoblinArcherRow"]
+[node name="GoblinArcherPlus" type="Button" parent="WarbandScroll/Card/Column/GoblinArcherRow" unique_id=792393871]
+visible = false
 custom_minimum_size = Vector2(36, 30)
 layout_mode = 2
 focus_mode = 0
 text = "+"
 
-visible = false
+[node name="ArsenalPanel" type="PanelContainer" parent="." unique_id=1695109762]
 layout_mode = 1
-anchors_preset = 11
+anchors_preset = 6
 anchor_left = 1.0
+anchor_top = 0.5
 anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -340.0
-offset_top = 64.0
-offset_right = -16.0
-offset_bottom = -20.0
+anchor_bottom = 0.5
+offset_left = -229.0
+offset_top = -205.5
+offset_bottom = 205.5
 grow_horizontal = 0
 grow_vertical = 2
 

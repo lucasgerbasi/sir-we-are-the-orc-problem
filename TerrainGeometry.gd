@@ -251,8 +251,13 @@ func safe(p: Vector2, radius: float) -> bool:
 	var y := floori(p.y / MASK_CELL)
 	if x < 0 or y < 0 or x >= mask_size.x or y >= mask_size.y:
 		return false
-	if mask[y * mask_size.x + x] == 0:
+	var idx := y * mask_size.x + x
+	if mask[idx] == 0:
 		return false
+	# safe_mask is carved for a conservative 9px clearance; interior cells are
+	# guaranteed clear for standard unit radii without the bucket segment scan.
+	if has_boundaries and radius <= FAST_SAFE_RADIUS and safe_mask[idx] != 0:
+		return true
 	var bucket = buckets.get(Vector2i(floori(p.x / BUCKET), floori(p.y / BUCKET)))
 	if bucket == null:
 		return true

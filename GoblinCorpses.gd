@@ -9,6 +9,8 @@ const CORPSE_RADIUS := 2.0
 const CORPSE_CELL_SIZE := 22.0
 const CORPSE_PILE_DIAMETER := 12.0
 const MAX_CONTACTS_PER_CORPSE := 6
+const CORPSE_SPRITE_WIDTH := 28.0
+const CORPSE_TINT := Color(0.62, 0.60, 0.56)
 
 var navigation
 var rng := RandomNumberGenerator.new()
@@ -22,6 +24,13 @@ var active := PackedByteArray()
 var next_slot := 0
 var active_count := 0
 var buffer := PackedFloat32Array()
+var sim_ms := 0.0
+var upload_ms := 0.0
+var hash_cols := 0
+var hash_rows := 0
+var cell_heads := PackedInt32Array()
+var cell_next := PackedInt32Array()
+var cell_of := PackedInt32Array()
 
 func _ready() -> void:
 	rng.seed = 81273
@@ -35,7 +44,7 @@ func _ready() -> void:
 	buffer.resize(CAPACITY * 12)
 	var sprite: Texture2D = preload("res://dead_gobbo.png")
 	var quad := QuadMesh.new()
-	quad.size = Vector2(28.0, 20.0)
+	quad.size = Vector2(CORPSE_SPRITE_WIDTH, CORPSE_SPRITE_WIDTH * float(sprite.get_height()) / float(sprite.get_width()))
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_2D
 	batch.use_colors = true
@@ -51,6 +60,9 @@ func _ready() -> void:
 
 func configure(nav: Node) -> void:
 	navigation = nav
+	hash_cols = 0
+	hash_rows = 0
+	cell_heads.clear()
 
 func clear_corpses() -> void:
 	active.fill(0)
@@ -83,10 +95,34 @@ func add_corpses(world_points: PackedVector2Array) -> void:
 		active[index] = 1
 	_upload()
 
+func _layout_xform() -> Transform2D:
+	if navigation == null or not is_instance_valid(navigation):
+		return Transform2D.IDENTITY
+	var layout = navigation.layout
+	if layout == null or not is_instance_valid(layout):
+		return Transform2D.IDENTITY
+	return layout.get_global_transform().affine_inverse() * get_global_transform()
+
+func _ensure_hash_capacity() -> void:
+	if hash_cols > 0 and hash_rows > 0:
+		return
+	var size := Vector2i(2400, 1400)
+	if navigation != null and is_instance_valid(navigation) and navigation.map_size.x > 0:
+		size = navigation.map_size
+	hash_cols = maxi(1, ceili(float(size.x) / CORPSE_CELL_SIZE))
+	hash_rows = maxi(1, ceili(float(size.y) / CORPSE_CELL_SIZE))
+	cell_heads.resize(hash_cols * hash_rows)
+	cell_next.resize(CAPACITY)
+	cell_of.resize(CAPACITY)
+
 func _physics_process(delta: float) -> void:
 	if active_count <= 0:
+		sim_ms = lerpf(sim_ms, 0.0, 0.15)
 		return
-	var changed := false
+	var start_usec := Time.get_ticks_usec()
+	var xform := _layout_xform()
+	var identity := xform.is_equal_approx(Transform2D.IDENTITY)
+	var geometry = navigation.geometry if navigation != null and is_instance_valid(navigation) else null
 	var drag := exp(-2.8 * delta)
 	var spin_drag := exp(-2.6 * delta)
 	for i in range(CAPACITY):
@@ -96,10 +132,9 @@ func _physics_process(delta: float) -> void:
 		if lifetimes[i] <= 0.0:
 			active[i] = 0
 			active_count = maxi(0, active_count - 1)
-			changed = true
 			continue
 		var candidate: Vector2 = positions[i] + velocities[i] * delta
-		if _corpse_position_safe(candidate):
+		if geometry == null or geometry.safe(candidate if identity else xform * candidate, CORPSE_RADIUS):
 			positions[i] = candidate
 		else:
 			velocities[i] *= -0.08
@@ -107,69 +142,114 @@ func _physics_process(delta: float) -> void:
 		velocities[i] *= drag
 		angles[i] = wrapf(angles[i] + angular_velocities[i] * delta, -PI, PI)
 		angular_velocities[i] *= spin_drag
-		changed = true
+	if active_count <= 0:
+		multimesh.visible_instance_count = 0
+		sim_ms = lerpf(sim_ms, float(Time.get_ticks_usec() - start_usec) / 1000.0, 0.15)
+		return
 	# A small spatial hash lets the capped corpse sprites bump and settle into
-	# visible piles without O(n^2) pair checks or individual RigidBody2D nodes.
-	var buckets: Dictionary = {}
+	# visible piles without O(n^2) pair checks or per-tick allocations.
+	_ensure_hash_capacity()
+	var cols := hash_cols
+	var rows := hash_rows
+	var heads := cell_heads
+	var nexts := cell_next
+	var cells := cell_of
+	heads.fill(-1)
+	var inv_cell := 1.0 / CORPSE_CELL_SIZE
 	for i in range(CAPACITY):
 		if active[i] == 0:
 			continue
-		var bucket_cell := Vector2i(floori(positions[i].x / CORPSE_CELL_SIZE), floori(positions[i].y / CORPSE_CELL_SIZE))
-		if not buckets.has(bucket_cell):
-			buckets[bucket_cell] = []
-		var indices: Array = buckets[bucket_cell]
-		indices.append(i)
+		var lp: Vector2 = positions[i] if identity else xform * positions[i]
+		var cx := clampi(int(lp.x * inv_cell), 0, cols - 1)
+		var cy := clampi(int(lp.y * inv_cell), 0, rows - 1)
+		var h := cy * cols + cx
+		cells[i] = h
+		nexts[i] = heads[h]
+		heads[h] = i
 	for i in range(CAPACITY):
 		if active[i] == 0:
 			continue
-		var query_cell := Vector2i(floori(positions[i].x / CORPSE_CELL_SIZE), floori(positions[i].y / CORPSE_CELL_SIZE))
+		var cell := cells[i]
+		var cx := cell % cols
+		var cy := int(cell / cols)
 		var contacts_resolved := 0
-		for oy in range(-1, 2):
-			for ox in range(-1, 2):
-				var neighbours: Array = buckets.get(query_cell + Vector2i(ox, oy), [])
-				for other_variant in neighbours:
-					var other: int = int(other_variant)
-					if other <= i or active[other] == 0:
-						continue
-					var offset: Vector2 = positions[other] - positions[i]
-					var distance_sq: float = offset.length_squared()
-					var min_distance: float = CORPSE_PILE_DIAMETER * (scales[i] + scales[other]) * 0.5
-					if distance_sq >= min_distance * min_distance:
-						continue
+		# Same cell: only higher slots (each unordered pair resolves once).
+		var other := heads[cell]
+		while other >= 0 and contacts_resolved < MAX_CONTACTS_PER_CORPSE:
+			var next_other := nexts[other]
+			if other > i and active[other] != 0:
+				var pi: Vector2 = positions[i]
+				var po: Vector2 = positions[other]
+				var offset: Vector2 = po - pi
+				var distance_sq: float = offset.length_squared()
+				var min_distance: float = CORPSE_PILE_DIAMETER * (scales[i] + scales[other]) * 0.5
+				if distance_sq < min_distance * min_distance:
 					var distance := sqrt(maxf(distance_sq, 0.0001))
 					var normal := offset / distance if distance > 0.001 else Vector2.RIGHT.rotated(float((i * 17 + other * 31) % 360) * PI / 180.0)
 					var push := normal * ((min_distance - distance) * 0.42)
-					var first_position: Vector2 = positions[i] - push
-					var second_position: Vector2 = positions[other] + push
-					if _corpse_position_safe(first_position):
+					var first_position: Vector2 = pi - push
+					var second_position: Vector2 = po + push
+					if geometry == null or geometry.safe(first_position if identity else xform * first_position, CORPSE_RADIUS):
 						positions[i] = first_position
-					if _corpse_position_safe(second_position):
+					if geometry == null or geometry.safe(second_position if identity else xform * second_position, CORPSE_RADIUS):
 						positions[other] = second_position
 					# Inelastic contact sheds energy so bodies settle instead of jittering.
 					velocities[i] *= 0.78
 					velocities[other] *= 0.78
 					angular_velocities[i] *= 0.88
 					angular_velocities[other] *= 0.88
-					changed = true
 					contacts_resolved += 1
-					if contacts_resolved >= MAX_CONTACTS_PER_CORPSE:
-						break
-			if contacts_resolved >= MAX_CONTACTS_PER_CORPSE:
-				break
-	if changed:
-		_upload()
+			other = next_other
+		# Forward neighbour cells cover the other eight neighbours once.
+		for oy in range(0, 2):
+			var ny := cy + oy
+			if ny < 0 or ny >= rows:
+				continue
+			var row := ny * cols
+			for ox in range(-1, 2):
+				if oy == 0 and ox <= 0:
+					continue
+				var nx := cx + ox
+				if nx < 0 or nx >= cols:
+					continue
+				other = heads[row + nx]
+				while other >= 0 and contacts_resolved < MAX_CONTACTS_PER_CORPSE:
+					var next_other := nexts[other]
+					if active[other] != 0:
+						var pi: Vector2 = positions[i]
+						var po: Vector2 = positions[other]
+						var offset: Vector2 = po - pi
+						var distance_sq: float = offset.length_squared()
+						var min_distance: float = CORPSE_PILE_DIAMETER * (scales[i] + scales[other]) * 0.5
+						if distance_sq < min_distance * min_distance:
+							var distance := sqrt(maxf(distance_sq, 0.0001))
+							var normal := offset / distance if distance > 0.001 else Vector2.RIGHT.rotated(float((i * 17 + other * 31) % 360) * PI / 180.0)
+							var push := normal * ((min_distance - distance) * 0.42)
+							var first_position: Vector2 = pi - push
+							var second_position: Vector2 = po + push
+							if geometry == null or geometry.safe(first_position if identity else xform * first_position, CORPSE_RADIUS):
+								positions[i] = first_position
+							if geometry == null or geometry.safe(second_position if identity else xform * second_position, CORPSE_RADIUS):
+								positions[other] = second_position
+							velocities[i] *= 0.78
+							velocities[other] *= 0.78
+							angular_velocities[i] *= 0.88
+							angular_velocities[other] *= 0.88
+							contacts_resolved += 1
+					other = next_other
+	_upload()
+	sim_ms = lerpf(sim_ms, float(Time.get_ticks_usec() - start_usec) / 1000.0, 0.15)
 
 func _corpse_position_safe(candidate: Vector2) -> bool:
 	if navigation == null or not is_instance_valid(navigation):
 		return true
-	var world_candidate: Vector2 = to_global(candidate)
-	var layout_candidate: Vector2 = navigation.layout.to_local(world_candidate)
-	return navigation.geometry.safe(layout_candidate, CORPSE_RADIUS)
+	return navigation.geometry.safe(_layout_xform() * candidate, CORPSE_RADIUS)
 
 func active_corpse_count() -> int:
 	return active_count
 
 func _upload() -> void:
+	var start_usec := Time.get_ticks_usec()
 	var visible := 0
 	for i in range(CAPACITY):
 		if active[i] == 0:
@@ -189,11 +269,12 @@ func _upload() -> void:
 		buffer[base + 4] = -sn
 		buffer[base + 5] = c
 		buffer[base + 7] = pos.y
-		buffer[base + 8] = 0.88
-		buffer[base + 9] = 0.87
-		buffer[base + 10] = 0.78
+		buffer[base + 8] = CORPSE_TINT.r
+		buffer[base + 9] = CORPSE_TINT.g
+		buffer[base + 10] = CORPSE_TINT.b
 		buffer[base + 11] = alpha
 		visible += 1
 	multimesh.visible_instance_count = visible
 	if visible > 0:
 		multimesh.buffer = buffer
+	upload_ms = lerpf(upload_ms, float(Time.get_ticks_usec() - start_usec) / 1000.0, 0.15)

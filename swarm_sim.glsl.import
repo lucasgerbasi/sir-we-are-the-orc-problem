@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://nbii38wks15q"
+path="res://.godot/imported/swarm_sim.glsl-05f34fd32f8a43dc04eb7dad899964ad.res"
+
+[deps]
+
+source_file="res://swarm_sim.glsl"
+dest_files=["res://.godot/imported/swarm_sim.glsl-05f34fd32f8a43dc04eb7dad899964ad.res"]
+
+[params]
+

@@ -33,14 +33,17 @@ var syncing := false
 @onready var composition_label: Label = $WarbandScroll/Card/Column/CompositionLabel
 @onready var deploy_slider: HSlider = $WarbandScroll/Card/Column/DeploySlider
 @onready var tank_orc_label: Label = $WarbandScroll/Card/Column/TankOrcRow/TankOrcLabel
+@onready var tank_orc_slider: HSlider = $WarbandScroll/Card/Column/TankOrcRow/TankOrcSlider
 @onready var tank_orc_minus: Button = $WarbandScroll/Card/Column/TankOrcRow/TankOrcMinus
 @onready var tank_orc_count: Label = $WarbandScroll/Card/Column/TankOrcRow/TankOrcCount
 @onready var tank_orc_plus: Button = $WarbandScroll/Card/Column/TankOrcRow/TankOrcPlus
 @onready var sapper_label: Label = $WarbandScroll/Card/Column/SapperRow/SapperLabel
+@onready var sapper_slider: HSlider = $WarbandScroll/Card/Column/SapperRow/SapperSlider
 @onready var sapper_minus: Button = $WarbandScroll/Card/Column/SapperRow/SapperMinus
 @onready var sapper_count: Label = $WarbandScroll/Card/Column/SapperRow/SapperCount
 @onready var sapper_plus: Button = $WarbandScroll/Card/Column/SapperRow/SapperPlus
 @onready var goblin_archer_label: Label = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherLabel
+@onready var goblin_archer_slider: HSlider = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherSlider
 @onready var goblin_archer_minus: Button = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherMinus
 @onready var goblin_archer_count: Label = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherCount
 @onready var goblin_archer_plus: Button = $WarbandScroll/Card/Column/GoblinArcherRow/GoblinArcherPlus
@@ -63,10 +66,13 @@ func _ready() -> void:
 	tab_buttons["arsenal"].pressed.connect(set_tab.bind("arsenal"))
 	recruit.pressed.connect(_recruit)
 	deploy_slider.value_changed.connect(_deploy_changed)
+	tank_orc_slider.value_changed.connect(_tank_orc_slider_changed)
 	tank_orc_minus.pressed.connect(_adjust_tank_orc_cap.bind(-1))
 	tank_orc_plus.pressed.connect(_adjust_tank_orc_cap.bind(1))
+	sapper_slider.value_changed.connect(_sapper_slider_changed)
 	sapper_minus.pressed.connect(_adjust_sapper_cap.bind(-1))
 	sapper_plus.pressed.connect(_adjust_sapper_cap.bind(1))
+	goblin_archer_slider.value_changed.connect(_goblin_archer_slider_changed)
 	goblin_archer_minus.pressed.connect(_adjust_goblin_archer_cap.bind(-1))
 	goblin_archer_plus.pressed.connect(_adjust_goblin_archer_cap.bind(1))
 	buy.pressed.connect(_buy)
@@ -145,38 +151,71 @@ func _refresh_warband() -> void:
 	# The selector shows the saved preferred cap, not the budget-clipped count.
 	# Actual deployable counts are shown in the row text and composition summary.
 	tank_orc_count.text = "%d/%d" % [progress.tank_orc_cap, Progress.MAX_TANK_ORC_CAP] if tank_unlocked else "-"
+	tank_orc_slider.max_value = Progress.MAX_TANK_ORC_CAP
+	tank_orc_slider.set_value_no_signal(progress.tank_orc_cap if tank_unlocked else 0)
+	tank_orc_slider.editable = tank_unlocked
 	tank_orc_minus.disabled = not tank_unlocked or progress.tank_orc_cap <= 0
 	tank_orc_plus.disabled = not tank_unlocked or progress.tank_orc_cap >= Progress.MAX_TANK_ORC_CAP
 	sapper_label.text = "Sappers (%d Reserve each) · %d in raid" % [Units.reserve_cost(Units.SAPPER), sapper_amount] if sapper_unlocked else "Sappers: Locked (2 Trophies in Arsenal)"
 	sapper_count.text = "%d/%d" % [progress.sapper_cap, Progress.MAX_SAPPER_CAP] if sapper_unlocked else "-"
+	sapper_slider.max_value = Progress.MAX_SAPPER_CAP
+	sapper_slider.set_value_no_signal(progress.sapper_cap if sapper_unlocked else 0)
+	sapper_slider.editable = sapper_unlocked
 	sapper_minus.disabled = not sapper_unlocked or progress.sapper_cap <= 0
 	sapper_plus.disabled = not sapper_unlocked or progress.sapper_cap >= Progress.MAX_SAPPER_CAP
 	goblin_archer_label.text = "Goblin Archers (%d Reserve each) · %d in raid" % [Units.reserve_cost(Units.GOBLIN_ARCHER), archer_amount] if archer_unlocked else "Goblin Archers: Locked (2 Trophies in Arsenal)"
 	goblin_archer_count.text = "%d/%d" % [progress.goblin_archer_cap, Progress.MAX_GOBLIN_ARCHER_CAP] if archer_unlocked else "-"
+	goblin_archer_slider.max_value = Progress.MAX_GOBLIN_ARCHER_CAP
+	goblin_archer_slider.set_value_no_signal(progress.goblin_archer_cap if archer_unlocked else 0)
+	goblin_archer_slider.editable = archer_unlocked
 	goblin_archer_minus.disabled = not archer_unlocked or progress.goblin_archer_cap <= 0
 	goblin_archer_plus.disabled = not archer_unlocked or progress.goblin_archer_cap >= Progress.MAX_GOBLIN_ARCHER_CAP
 	syncing = false
 
+func _set_tank_orc_cap(value: int) -> void:
+	if progress == null or syncing:
+		return
+	if progress.set_tank_orc_cap(clampi(value, 0, Progress.MAX_TANK_ORC_CAP)):
+		refresh()
+		changed.emit()
+
+func _set_sapper_cap(value: int) -> void:
+	if progress == null or syncing:
+		return
+	if progress.set_sapper_cap(clampi(value, 0, Progress.MAX_SAPPER_CAP)):
+		refresh()
+		changed.emit()
+
+func _set_goblin_archer_cap(value: int) -> void:
+	if progress == null or syncing:
+		return
+	if progress.set_goblin_archer_cap(clampi(value, 0, Progress.MAX_GOBLIN_ARCHER_CAP)):
+		refresh()
+		changed.emit()
+
+func _tank_orc_slider_changed(value: float) -> void:
+	_set_tank_orc_cap(roundi(value))
+
+func _sapper_slider_changed(value: float) -> void:
+	_set_sapper_cap(roundi(value))
+
+func _goblin_archer_slider_changed(value: float) -> void:
+	_set_goblin_archer_cap(roundi(value))
+
 func _adjust_tank_orc_cap(amount: int) -> void:
 	if progress == null:
 		return
-	if progress.set_tank_orc_cap(progress.tank_orc_cap + amount):
-		refresh()
-		changed.emit()
+	_set_tank_orc_cap(progress.tank_orc_cap + amount)
 
 func _adjust_sapper_cap(amount: int) -> void:
 	if progress == null:
 		return
-	if progress.set_sapper_cap(progress.sapper_cap + amount):
-		refresh()
-		changed.emit()
+	_set_sapper_cap(progress.sapper_cap + amount)
 
 func _adjust_goblin_archer_cap(amount: int) -> void:
 	if progress == null:
 		return
-	if progress.set_goblin_archer_cap(progress.goblin_archer_cap + amount):
-		refresh()
-		changed.emit()
+	_set_goblin_archer_cap(progress.goblin_archer_cap + amount)
 
 func _recruit() -> void:
 	if progress.buy_reserve():

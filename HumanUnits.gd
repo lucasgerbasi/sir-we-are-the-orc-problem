@@ -31,7 +31,10 @@ const DEFINITIONS := {
 		"attack_range": 25.0,
 		"aggro_range": 178.0,
 		"collision_radius": 7.0,
-		"visual_scale": 0.90,
+		# Matches the Levy's on-screen size. The blue tint still separates the
+		# two troop types at a glance; before this they rendered ~50% larger
+		# than the yellow levy and read as oversized against the horde.
+		"visual_scale": 0.68,
 		"tint": Color(0.63, 0.75, 0.91, 1.0),
 	},
 }

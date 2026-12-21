@@ -15,6 +15,9 @@ const DEFEAT := 3
 signal camp_requested(tab: String)
 signal start_requested
 signal ability_requested(index: int)
+signal pause_requested
+signal resume_requested
+signal cancel_raid_requested
 
 var progress: Progress
 var phase := 0
@@ -29,6 +32,8 @@ var sim_ms := 0.0
 var reason := ""
 var blocked := false
 var sapper_count := 0
+var paused := false
+var victory_pending := false
 var royal_favor := 0.0
 var royal_favor_max := 100.0
 var royal_favor_source := "EARNED FROM KILLS"
@@ -67,6 +72,10 @@ var picker_slot := -1
 @onready var royal_favor_panel: PanelContainer = $RaidHud/RoyalFavorPanel
 @onready var royal_favor_label: Label = $RaidHud/RoyalFavorPanel/Column/RoyalFavorLabel
 @onready var royal_favor_bar: ProgressBar = $RaidHud/RoyalFavorPanel/Column/RoyalFavorBar
+@onready var pause_button: Button = $RaidHud/PauseButton
+@onready var pause_overlay: Control = $RaidHud/PauseOverlay
+@onready var resume_button: Button = $RaidHud/PauseOverlay/Panel/Column/ResumeButton
+@onready var cancel_raid_button: Button = $RaidHud/PauseOverlay/Panel/Column/CancelRaidButton
 @onready var result_panel: PanelContainer = $ResultPanel
 @onready var result_title: Label = $ResultPanel/Column/ResultTitle
 @onready var result_reason: Label = $ResultPanel/Column/ResultReason
@@ -84,8 +93,13 @@ func _ready() -> void:
 	warband_button.pressed.connect(func(): camp_requested.emit("warband"))
 	arsenal_button.pressed.connect(func(): camp_requested.emit("arsenal"))
 	unleash.pressed.connect(func(): start_requested.emit())
+	# Cooldown timers must not tick while the raid tree is paused.
+	ability_bar.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ability_bar.ability_requested.connect(func(index: int): ability_requested.emit(index))
 	ability_bar.slot_edit_requested.connect(_open_loadout_picker)
+	pause_button.pressed.connect(func(): pause_requested.emit())
+	resume_button.pressed.connect(func(): resume_requested.emit())
+	cancel_raid_button.pressed.connect(func(): cancel_raid_requested.emit())
 	_refresh()
 
 func _on_title_input(event: InputEvent) -> void:
@@ -109,7 +123,21 @@ func update_display(new_phase: int, hp: int, max_hp: int, new_active: int, new_f
 	reason = new_reason
 	blocked = is_blocked
 	sapper_count = maxi(0, new_sapper_count)
+	# victory_pending stays true across the victory rush. It is cleared by
+	# set_status_pending_victory's counterpart: the result panel only shows
+	# when phase actually flips to VICTORY/DEFEAT, so no extra clear needed.
+	if phase != ACTIVE:
+		victory_pending = false
 	_refresh()
+
+## Called by Main the moment the gate HP reaches zero, before the victory rush
+## ends. Keeps the status chip in ACTIVE-looking mode but changes the label so
+## the player knows the breach is happening, and hides the result panel until
+## the rush finishes.
+func set_status_pending_victory() -> void:
+	victory_pending = true
+	if is_node_ready():
+		_refresh()
 
 func set_royal_favor(current: float, maximum: float, source_label: String = "EARNED FROM KILLS") -> void:
 	royal_favor_max = maxf(1.0, maximum)
@@ -119,6 +147,11 @@ func set_royal_favor(current: float, maximum: float, source_label: String = "EAR
 		royal_favor_label.text = "ROYAL FAVOR  %d / %d   (%s)" % [roundi(royal_favor), roundi(royal_favor_max), royal_favor_source]
 		royal_favor_bar.max_value = royal_favor_max
 		royal_favor_bar.value = royal_favor
+
+func set_paused(value: bool) -> void:
+	paused = value
+	if is_node_ready():
+		_refresh()
 
 func set_kingdom_raid_summary(summary: String) -> void:
 	kingdom_summary = summary
@@ -215,6 +248,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed:
 		close_loadout_picker()
 
+func _unhandled_key_input(event: InputEvent) -> void:
+	# HUD stays in PROCESS_MODE_ALWAYS so the pause overlay can resume while
+	# the raid tree is frozen. Only handle keys while actually paused.
+	if not paused or phase != ACTIVE:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_P, KEY_ESCAPE:
+				resume_requested.emit()
+				get_viewport().set_input_as_handled()
+
 func _refresh() -> void:
 	if not is_node_ready():
 		return
@@ -233,8 +277,12 @@ func _refresh() -> void:
 			ability_bar.configure(progress.loadout, progress.cooldown_multiplier())
 	match phase:
 		ACTIVE:
-			status_label.text = "ACTIVE"
-			status_label.add_theme_color_override("font_color", ThemeKit.SUCCESS)
+			if victory_pending:
+				status_label.text = "BREACH!!"
+				status_label.add_theme_color_override("font_color", ThemeKit.ACCENT)
+			else:
+				status_label.text = "ACTIVE"
+				status_label.add_theme_color_override("font_color", ThemeKit.SUCCESS)
 		VICTORY:
 			status_label.text = "VICTORY"
 			status_label.add_theme_color_override("font_color", ThemeKit.SUCCESS)
@@ -258,6 +306,8 @@ func _refresh() -> void:
 	top_bar.visible = phase != ACTIVE
 	raid_hud.visible = phase == ACTIVE
 	royal_favor_panel.visible = phase == ACTIVE
+	pause_button.visible = phase == ACTIVE
+	pause_overlay.visible = phase == ACTIVE and paused
 	if phase == ACTIVE:
 		gate_meter.ratio = float(gate_hp) / float(maxi(1, gate_max_hp))
 		gate_label.text = "GATE: %d / %d" % [gate_hp, gate_max_hp]
@@ -285,7 +335,7 @@ func _refresh() -> void:
 		result_kingdom_stats.visible = not kingdom_summary.is_empty()
 
 func _process(delta: float) -> void:
-	if phase != ACTIVE:
+	if phase != ACTIVE or get_tree().paused:
 		return
 	if banner_left > 0.0:
 		banner_left = maxf(0.0, banner_left - delta)

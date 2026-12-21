@@ -237,6 +237,84 @@ theme_override_font_sizes/font_size = 22
 text = "D  DETONATE SAPPERS"
 horizontal_alignment = 1
 
+[node name="PauseButton" type="Button" parent="RaidHud"]
+layout_mode = 1
+offset_left = 20.0
+offset_top = 20.0
+offset_right = 152.0
+offset_bottom = 62.0
+focus_mode = 0
+theme_type_variation = &"CompactButton"
+theme_override_font_sizes/font_size = 24
+text = "PAUSE [P]"
+
+[node name="PauseOverlay" type="Control" parent="RaidHud"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Dim" type="ColorRect" parent="RaidHud/PauseOverlay"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.03, 0.05, 0.03, 0.62)
+
+[node name="Panel" type="PanelContainer" parent="RaidHud/PauseOverlay"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -140.0
+offset_right = 200.0
+offset_bottom = 140.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Column" type="VBoxContainer" parent="RaidHud/PauseOverlay/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="PauseTitle" type="Label" parent="RaidHud/PauseOverlay/Panel/Column"]
+layout_mode = 2
+theme_type_variation = &"TitleLabel"
+theme_override_fonts/font = ExtResource("4_3q2by")
+theme_override_font_sizes/font_size = 72
+text = "PAUSED"
+horizontal_alignment = 1
+
+[node name="PauseHint" type="Label" parent="RaidHud/PauseOverlay/Panel/Column"]
+layout_mode = 2
+theme_type_variation = &"MutedLabel"
+theme_override_font_sizes/font_size = 22
+text = "The horde holds its breath. [P] or [Esc] resumes."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="ResumeButton" type="Button" parent="RaidHud/PauseOverlay/Panel/Column"]
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"PrimaryButton"
+theme_override_font_sizes/font_size = 26
+text = "RESUME [P]"
+
+[node name="CancelRaidButton" type="Button" parent="RaidHud/PauseOverlay/Panel/Column"]
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"CompactButton"
+theme_override_font_sizes/font_size = 24
+text = "CANCEL RAID"
+
 [node name="ResultPanel" type="PanelContainer" parent="." unique_id=96477854]
 visible = false
 layout_mode = 1

@@ -5,10 +5,10 @@ enum RaidPhase { READY, ACTIVE, VICTORY, DEFEAT }
 const Progress = preload("res://Progression.gd")
 const Abilities = preload("res://Abilities.gd")
 const Nav = preload("res://NavigationField.gd")
-const SwarmType = preload("res://Swarm.gd")
+const SwarmType = preload("res://SwarmGPU.gd")
 const HudType = preload("res://HUD.gd")
 const GateType = preload("res://Gate.gd")
-const DefenseType = preload("res://Defenses.gd")
+const DefenseType = preload("res://DefensesGPU.gd")
 const ScrapType = preload("res://Scrap.gd")
 const BloodType = preload("res://BloodStains.gd")
 const CampType = preload("res://WarCamp.gd")
@@ -16,6 +16,9 @@ const CameraType = preload("res://CameraRig.gd")
 const KingdomDirectorScript = preload("res://KingdomDirector.gd")
 const HumanArmyScript = preload("res://HumanArmy.gd")
 const HumanUnits = preload("res://HumanUnits.gd")
+
+const VICTORY_RUSH_DURATION := 3.0
+const VICTORY_RUSH_SCRAP_PER_GOBLIN := 0.25
 
 @export var save_progress := true
 @export var start_level := -1
@@ -37,6 +40,9 @@ var kingdom
 var kingdom_result_summary := ""
 var kingdom_status_label := "EARNED FROM KILLS"
 var kingdom_status_time := 0.0
+var victory_pending := false
+var victory_bonus_scrap := 0
+var victory_bonus_goblins := 0
 
 @onready var navigation: Nav = $NavigationField
 @onready var gate: GateType = $Gate
@@ -87,6 +93,7 @@ func _ready() -> void:
 	swarm.fallen.connect(_on_fallen)
 	swarm.exhausted.connect(_on_exhausted)
 	swarm.warboss_ended.connect(_on_warboss_ended)
+	swarm.victory_rush_ended.connect(_on_victory_rush_ended)
 	defenses.defender_fallen.connect(_on_defender_fallen)
 	defenses.defenders_damaged.connect(_on_defenders_damaged)
 	loot.collected.connect(_on_collected)
@@ -94,6 +101,9 @@ func _ready() -> void:
 	hud.camp_requested.connect(_open_camp)
 	hud.start_requested.connect(_start_raid)
 	hud.ability_requested.connect(_on_ability_requested)
+	hud.pause_requested.connect(_pause_raid)
+	hud.resume_requested.connect(_resume_raid)
+	hud.cancel_raid_requested.connect(_cancel_raid)
 	hud.set_markers(navigation.spawn_position, navigation.gate_position)
 	hud.world_mouse_getter = func() -> Vector2: return get_global_mouse_position()
 	hud.target_validator = _validate_ability_target
@@ -116,7 +126,7 @@ func _selected_unit_count() -> int:
 
 func _prepare_raid() -> void:
 	swarm.clear_swarm()
-	human_army.stop_raid()
+	human_army.clear_army()
 	defenses.stop_raid()
 	loot.clear_drops()
 	blood.clear_stains()
@@ -135,6 +145,9 @@ func _prepare_raid() -> void:
 	kingdom_result_summary = ""
 	kingdom_status_label = "EARNED FROM KILLS"
 	kingdom_status_time = 0.0
+	victory_pending = false
+	victory_bonus_scrap = 0
+	victory_bonus_goblins = 0
 	if hud != null:
 		hud.set_kingdom_raid_summary(kingdom_result_summary)
 	_refresh_hud()
@@ -142,6 +155,10 @@ func _prepare_raid() -> void:
 func _start_raid() -> void:
 	if phase == RaidPhase.ACTIVE or (camp != null and camp.visible):
 		return
+	if get_tree().paused:
+		get_tree().paused = false
+	if hud != null:
+		hud.set_paused(false)
 	_prepare_raid()
 	raid_deployed = _selected_unit_count()
 	phase = RaidPhase.ACTIVE
@@ -157,6 +174,10 @@ func _start_raid() -> void:
 	_refresh_hud()
 
 func _finish_raid(won: bool, reason: String) -> void:
+	if get_tree().paused:
+		get_tree().paused = false
+	if hud != null:
+		hud.set_paused(false)
 	var kingdom_stats: Dictionary = kingdom.finish_raid() if kingdom != null else {}
 	human_army.stop_raid()
 	if not kingdom_stats.is_empty():
@@ -168,6 +189,9 @@ func _finish_raid(won: bool, reason: String) -> void:
 	camera.stop_follow()
 	camera.show_overview()
 	result_reason = reason
+	if victory_bonus_goblins > 0:
+		result_reason += "   ·   +%d Breach Bonus Scrap (%d goblins made it in)" % [victory_bonus_scrap, victory_bonus_goblins]
+	victory_pending = false
 	swarm.stop_raid()
 	defenses.stop_raid()
 	_credit_scrap(loot.collect_all())
@@ -227,10 +251,28 @@ func _on_gate_hits(damage: float, units: int) -> void:
 	blood.add_gate(navigation.gate_position, units)
 	gate_hp = maxf(0.0, gate_hp - damage)
 	gate.set_health(gate_hp, float(raid_gate_max_hp))
-	if gate_hp <= 0.0:
-		_finish_raid(true, "SMASHED DA GATE!!")
+	if gate_hp <= 0.0 and not victory_pending:
+		# The gate is down, but the horde is still pouring through the breach.
+		# Trigger a short victory rush so goblins do not freeze mid-stride, and
+		# award extra scrap proportional to how many make it in. The result
+		# panel is deferred until the rush ends.
+		victory_pending = true
+		result_reason = "SMASHED DA GATE!!"
+		swarm.start_victory_rush(VICTORY_RUSH_DURATION)
+		if hud != null:
+			hud.set_status_pending_victory()
 	else:
 		_refresh_hud()
+
+func _on_victory_rush_ended(bonus_count: int) -> void:
+	if not victory_pending or phase != RaidPhase.ACTIVE:
+		return
+	victory_bonus_goblins = bonus_count
+	victory_bonus_scrap = ceili(float(bonus_count) * VICTORY_RUSH_SCRAP_PER_GOBLIN)
+	# Credit the breach bonus before _finish_raid flushes raid_earned into bank
+	# and applies the reward multiplier, so it benefits from Scavengers etc.
+	_credit_scrap(victory_bonus_scrap)
+	_finish_raid(true, result_reason)
 
 func _on_fallen(points: PackedVector2Array) -> void:
 	if phase == RaidPhase.ACTIVE:
@@ -300,6 +342,46 @@ func _cast_ability(index: int, point: Vector2) -> bool:
 	_refresh_hud()
 	return true
 
+func _pause_raid() -> void:
+	if phase != RaidPhase.ACTIVE or get_tree().paused:
+		return
+	if hud.ability_bar != null:
+		hud.ability_bar.cancel()
+	get_tree().paused = true
+	if hud != null:
+		hud.set_paused(true)
+
+func _resume_raid() -> void:
+	if phase != RaidPhase.ACTIVE or not get_tree().paused:
+		return
+	get_tree().paused = false
+	if hud != null:
+		hud.set_paused(false)
+
+func _toggle_pause() -> void:
+	if phase != RaidPhase.ACTIVE:
+		return
+	if get_tree().paused:
+		_resume_raid()
+	else:
+		_pause_raid()
+
+func _cancel_raid() -> void:
+	if phase != RaidPhase.ACTIVE:
+		return
+	get_tree().paused = false
+	if hud != null:
+		hud.set_paused(false)
+		if hud.ability_bar != null:
+			hud.ability_bar.cancel()
+	if kingdom != null:
+		kingdom.cancel_raid()
+	kingdom_status_label = "EARNED FROM KILLS"
+	kingdom_status_time = 0.0
+	camera.stop_follow()
+	camera.show_overview()
+	_prepare_raid()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if phase != RaidPhase.ACTIVE or hud == null or hud.ability_bar == null:
 		return
@@ -325,7 +407,7 @@ func _credit_scrap(amount: int) -> void:
 		progress.bank += amount
 
 func _on_exhausted() -> void:
-	if phase == RaidPhase.ACTIVE:
+	if phase == RaidPhase.ACTIVE and not victory_pending:
 		_finish_raid(false, "The gate still stands.")
 
 func _open_camp(tab: String = "campaign") -> void:
@@ -402,6 +484,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if phase == RaidPhase.ACTIVE:
 		match event.keycode:
+			KEY_P:
+				_toggle_pause()
+				get_viewport().set_input_as_handled()
 			KEY_D:
 				swarm.detonate_sappers()
 			KEY_1:
@@ -411,8 +496,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_3:
 				hud.trigger_ability(2)
 			KEY_ESCAPE:
-				if hud.ability_bar != null:
+				if hud.ability_bar != null and hud.ability_bar.armed >= 0:
 					hud.ability_bar.cancel()
+				else:
+					_pause_raid()
+				get_viewport().set_input_as_handled()
 		return
 	if event.shift_pressed:
 		match event.keycode:
@@ -427,6 +515,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_prepare_raid()
 			KEY_3:
 				stress_target = 4000
+				_prepare_raid()
+			KEY_4:
+				stress_target = 10000
+				_prepare_raid()
+			KEY_5:
+				stress_target = 50000
 				_prepare_raid()
 		return
 	match event.keycode:

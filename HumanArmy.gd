@@ -62,12 +62,20 @@ var blocker_snapshot_ids := PackedInt32Array()
 var last_sim_ms := 0.0
 
 func _ready() -> void:
+	# Draw below the Swarm (z 0) so goblins are never hidden behind a levy or
+	# man-at-arms. DefensesGPU is drawn at the same negative z, so towers stay
+	# behind the horde too.
+	z_index = 0
 	var texture_path := "res://men-at-arms.png" if ResourceLoader.exists("res://men-at-arms.png") else "res://knight.png"
 	var texture := load(texture_path) as Texture2D
 	if texture == null:
 		texture = load("res://knight.png") as Texture2D
 	var quad := QuadMesh.new()
-	quad.size = Vector2(18.0, 22.0)
+	# Keep the sprite's authored aspect ratio; the old fixed 18x22 quad
+	# squashed the wider men-at-arms sheet and made troops read far too small.
+	var sprite_height := 28.0
+	var sprite_width := sprite_height * float(texture.get_width()) / float(maxi(1, texture.get_height()))
+	quad.size = Vector2(sprite_width, sprite_height)
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_2D
 	batch.use_colors = true

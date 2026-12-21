@@ -3,10 +3,10 @@
 [ext_resource type="Script" uid="uid://c4wcp0sohy64y" path="res://Main.gd" id="1_main"]
 [ext_resource type="Script" uid="uid://bhp282lm71q08" path="res://NavigationField.gd" id="2_nav"]
 [ext_resource type="Script" uid="uid://bbgfjvdpbkb66" path="res://Blockage.gd" id="4_block"]
-[ext_resource type="Script" uid="uid://ruy4ukyrubwa" path="res://Swarm.gd" id="5_swarm"]
+[ext_resource type="Script" uid="uid://bu6e0la8uauv7" path="res://SwarmGPU.gd" id="5_swarm"]
 [ext_resource type="PackedScene" uid="uid://cap0p0kopq2op" path="res://ui/HUD.tscn" id="6_hud"]
 [ext_resource type="Script" uid="uid://c3evp11ct5box" path="res://Gate.gd" id="7_gate"]
-[ext_resource type="Script" uid="uid://dpvr8fkxsntir" path="res://Defenses.gd" id="8_pulse"]
+[ext_resource type="Script" uid="uid://b8hsm7pj70glf" path="res://DefensesGPU.gd" id="7_vivmo"]
 [ext_resource type="Script" uid="uid://c03kj7amuroa2" path="res://Scrap.gd" id="9_scrap"]
 [ext_resource type="Script" uid="uid://is80gr1hf1sk" path="res://BloodStains.gd" id="10_blood"]
 [ext_resource type="Script" uid="uid://prcqkwsxohbd" path="res://DefenseFX.gd" id="11_fx"]
@@ -36,7 +36,8 @@ visible = false
 script = ExtResource("4_block")
 
 [node name="Defenses" type="Node2D" parent="." unique_id=405264909]
-script = ExtResource("8_pulse")
+z_index = 1
+script = ExtResource("7_vivmo")
 
 [node name="FX" type="Node2D" parent="Defenses" unique_id=1999542774]
 z_index = 1
@@ -46,11 +47,11 @@ script = ExtResource("11_fx")
 script = ExtResource("5_swarm")
 
 [node name="FX" type="Node2D" parent="Swarm" unique_id=174722463]
-z_index = 2
+z_index = 3
 script = ExtResource("11_fx")
 
 [node name="HumanArmy" type="MultiMeshInstance2D" parent="." unique_id=1981425244]
-z_index = 1
+z_index = 2
 script = ExtResource("human_army")
 
 [node name="Scrap" type="MultiMeshInstance2D" parent="." unique_id=2138733655]
@@ -63,6 +64,7 @@ script = ExtResource("camera_rig")
 script = ExtResource("12_entrance")
 
 [node name="Interface" type="CanvasLayer" parent="." unique_id=522866310]
+process_mode = 3
 
 [node name="HUD" parent="Interface" unique_id=1863324540 instance=ExtResource("6_hud")]
 
